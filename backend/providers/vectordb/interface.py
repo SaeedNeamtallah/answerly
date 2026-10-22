@@ -3,7 +3,7 @@ Abstract VectorDB Provider Interface.
 Defines the contract for vector database providers.
 """
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Union
 
 
 class VectorDBInterface(ABC):
@@ -98,9 +98,9 @@ class VectorDBInterface(ABC):
     @abstractmethod
     async def delete_vectors(
         self,
-        collection_name: str,
+        collection_name: Union[str, Dict[str, Any]] = "",
         *,
-        filter_dict: Dict[str, Any],
+        filter_dict: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> bool:
         """

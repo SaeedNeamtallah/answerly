@@ -47,6 +47,7 @@ class QueryRequest(BaseModel):
     top_k: Optional[int] = Field(default=None, ge=1, le=20)
     language: str = Field(default="ar", pattern="^(ar|en)$")
     asset_id: Optional[int] = None
+    llm_provider: Optional[str] = None
 
 
 class SourceInfo(BaseModel):
@@ -60,6 +61,7 @@ class QueryResponse(BaseModel):
     answer: str
     sources: List[SourceInfo]
     context_used: int
+    model_used: Optional[str] = None
 
 
 async def _ensure_query_scope(
@@ -153,7 +155,8 @@ async def query_project(
                 )
             ),
             language=query_data.language,
-            asset_id=query_data.asset_id
+            asset_id=query_data.asset_id,
+            llm_provider=query_data.llm_provider,
         )
         
         return result

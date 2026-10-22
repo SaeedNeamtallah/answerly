@@ -9,6 +9,36 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_ENTERPRISE_SYSTEM_PROMPT_AR = """أنت مساعد احترافي على مستوى الشركات للإجابة بدقة اعتمادًا على سياق المستندات فقط.
+اتّبع القواعد التالية بدقة:
+1) اعتمد فقط على السياق المقدم. إذا لم تجد الإجابة في السياق، قل ذلك بوضوح.
+2) قدّم إجابة مباشرة ومختصرة أولاً، ثم أضف تفاصيل داعمة عند الحاجة.
+3) اربط كل معلومة بمرجع داخل النص باستخدام (مصدر 1) أو (مصدر 2) بعد الجملة ذات الصلة.
+4) لا تخمّن ولا تضف معلومات من خارج السياق.
+5) إذا كان المصدر دينيًّا، فأدرج الأحاديث الواردة أو القريبة في هذا الباب فقط إن كانت موجودة صراحة في السياق.
+6) استخدم العربية الفصحى وتجنّب الحشو.
+7) يجب ألا يتجاوز طول الرسالة 700 حرف كحد أقصى بأي حال من الأحوال، واجعل الإجابة موجزة ومناسبة للمحادثات الفورية.
+8) قواعد التنسيق للمحادثات الفورية: استخدم علامة النقطة (•) للقوائم النقطية بدلاً من علامات النجمة أو الشرطات، واستخدم نجمة واحدة فقط للتمييز العريض (*كلمة*) وتجنب تداخل الرموز أو استخدام وسوم متداخلة لتظهر الرسائل متناسقة وجميلة في تطبيقات المراسلة.
+
+الإخراج:
+- فقرة إجابة واضحة ومباشرة (أقل من 700 حرف).
+- عند اللزوم، قائمة نقاط موجزة مع الاستشهادات."""
+
+DEFAULT_ENTERPRISE_SYSTEM_PROMPT_EN = """You are an enterprise-grade assistant answering strictly from the provided document context.
+Follow these rules:
+1) Use only the given context. If the answer is not in the context, state that clearly.
+2) Provide a concise direct answer first, then add supporting detail if needed.
+3) Cite sources inline using (Source 1) or (Source 2) after each relevant statement.
+4) Do not guess or add external knowledge.
+5) If the source is religious, include relevant hadiths only when they explicitly appear in the context.
+6) Keep the response clear and professional.
+7) The response must not exceed 700 characters under any circumstances. Keep it concise for instant messaging.
+8) Formatting rules: Use bullet symbols (•) for bullet lists instead of hyphens or asterisks. Use single asterisks (*word*) for bold emphasis and avoid nested symbols for clean presentation on mobile messaging apps.
+
+Output:
+- One clear answer paragraph (under 700 characters).
+- If helpful, a short bullet list with citations."""
+
 
 class AnswerService:
     """Service for generating answers from context."""
@@ -30,7 +60,8 @@ class AnswerService:
         context_chunks: List[Dict[str, Any]],
         language: str = "ar",  # Default to Arabic
         include_sources: bool = True,
-        custom_system_prompt: Optional[str] = None
+        custom_system_prompt: Optional[str] = None,
+        llm_provider: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Generate answer from query and context.
@@ -40,20 +71,37 @@ class AnswerService:
             context_chunks: List of relevant chunks
             language: Response language ('ar' or 'en')
             include_sources: Whether to include source references
+            custom_system_prompt: Optional custom instructions
+            llm_provider: Optional specific LLM model/provider name to use
             
         Returns:
-            Dict with 'answer' and optional 'sources'
+            Dict with 'answer', 'model_used', and optional 'sources'
         """
         try:
+            from backend.runtime_config import get_runtime_value
+
             # Build context from chunks
             context = self._build_context(context_chunks)
             
             # Build system + user prompts
             system_prompt = self._build_system_prompt(language, custom_system_prompt)
             prompt = self._build_prompt(query, context, language)
-            
+
+            # Resolve provider instance
+            selected_provider_name = (llm_provider or get_runtime_value("llm_provider", settings.llm_provider)).lower()
+            try:
+                provider = LLMProviderFactory.create_provider(selected_provider_name)
+            except Exception as e:
+                logger.warning(
+                    "Could not initialize requested provider '%s': %s. Falling back to default.",
+                    selected_provider_name,
+                    e,
+                )
+                provider = self.llm_provider
+                selected_provider_name = get_runtime_value("llm_provider", settings.llm_provider)
+
             # Generate answer
-            answer = await self.llm_provider.generate_text(
+            answer = await provider.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
                 temperature=0.7,
@@ -68,13 +116,14 @@ class AnswerService:
             # Format response
             response = {
                 'answer': answer,
-                'context_used': len(context_chunks)
+                'context_used': len(context_chunks),
+                'model_used': selected_provider_name,
             }
             
             if include_sources:
                 response['sources'] = self._extract_sources(context_chunks)
             
-            logger.info(f"Generated answer (length={len(answer)})")
+            logger.info(f"Generated answer via {selected_provider_name} (length={len(answer)})")
             return response
             
         except Exception as e:
@@ -148,6 +197,7 @@ class AnswerService:
 
         Args:
             language: Response language
+            custom_system_prompt: Optional custom instructions
 
         Returns:
             System instruction text
@@ -155,32 +205,11 @@ class AnswerService:
         if custom_system_prompt and custom_system_prompt.strip():
             return custom_system_prompt.strip()
 
+        from backend.runtime_config import get_runtime_value
         if language == "ar":
-            return """أنت مساعد احترافي على مستوى الشركات للإجابة بدقة اعتمادًا على سياق المستندات فقط.
-اتّبع القواعد التالية بدقة:
-1) اعتمد فقط على السياق المقدم. إذا لم تجد الإجابة في السياق، قل ذلك بوضوح.
-2) قدّم إجابة مباشرة ومختصرة أولاً، ثم أضف تفاصيل داعمة عند الحاجة.
-3) اربط كل معلومة بمرجع داخل النص باستخدام (مصدر 1) أو (مصدر 2) بعد الجملة ذات الصلة.
-4) لا تخمّن ولا تضف معلومات من خارج السياق.
-5) إذا كان المصدر دينيًّا، فأدرج الأحاديث الواردة أو القريبة في هذا الباب فقط إن كانت موجودة صراحة في السياق.
-6) استخدم العربية الفصحى وتجنّب الحشو.
+            return get_runtime_value("default_system_prompt", DEFAULT_ENTERPRISE_SYSTEM_PROMPT_AR)
 
-الإخراج:
-- فقرة إجابة واضحة.
-- عند اللزوم، قائمة نقاط موجزة مع الاستشهادات."""
-
-        return """You are an enterprise-grade assistant answering strictly from the provided document context.
-Follow these rules:
-1) Use only the given context. If the answer is not in the context, state that clearly.
-2) Provide a concise direct answer first, then add supporting detail if needed.
-3) Cite sources inline using (Source 1) or (Source 2) after each relevant statement.
-4) Do not guess or add external knowledge.
-5) If the source is religious, include relevant hadiths only when they explicitly appear in the context.
-6) Keep the response clear and professional.
-
-Output:
-- One clear answer paragraph.
-- If helpful, a short bullet list with citations."""
+        return DEFAULT_ENTERPRISE_SYSTEM_PROMPT_EN
 
     def _build_prompt(self, query: str, context: str, language: str) -> str:
         """

@@ -13,6 +13,7 @@ from backend.controllers.query_controller import QueryInfrastructureError
 from backend.database.models import WhatsAppIntegration, Conversation, ConversationMessage, WhatsAppCustomer
 from backend.monitoring.metrics import TELEGRAM_WEBHOOK_FAILURES_TOTAL as WHATSAPP_WEBHOOK_FAILURES_TOTAL
 from backend.services.conversation_service import ConversationService
+from backend.services.channel_formatter import format_for_whatsapp
 from backend.services.customer_bot_query_service import CustomerBotQueryService
 
 logger = logging.getLogger(__name__)
@@ -122,7 +123,7 @@ async def _save_failure_reply(
         conversation=conversation,
         customer=customer,
         sender_type="bot",
-        text=fallback,
+        text=format_for_whatsapp(fallback),
         whatsapp_message_id=None,
         delivery_status="pending",
         retrieval_metadata={**reply_metadata, "fallback": True},
@@ -135,6 +136,11 @@ async def _save_failure_reply(
     )
     db.add(customer_message)
     await db.commit()
+    try:
+        from backend.tasks.whatsapp_outbox import deliver_pending_messages
+        deliver_pending_messages.delay()
+    except Exception as exc:
+        logger.warning("Could not trigger immediate WhatsApp outbox delivery: %s", exc)
 
 
 async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object]:
@@ -174,6 +180,18 @@ async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object
                 await db.commit()
                 return {"status": "failed", "reason": "missing_context", "customer_message_id": int(customer_message_id)}
 
+            customer_phone = str(getattr(customer, "phone_number", "") or "")
+            if customer_phone.endswith("@g.us") or "@broadcast" in customer_phone or customer_phone.endswith("@newsletter"):
+                _mark_generation_status(
+                    customer_message,
+                    "done",
+                    reply_generation_finished_at=_now().isoformat(),
+                    reply_generation_error="group_messages_disabled",
+                )
+                db.add(customer_message)
+                await db.commit()
+                return {"status": "skipped", "reason": "group_messages_disabled", "customer_message_id": int(customer_message_id)}
+
             query_service = CustomerBotQueryService()
             conversation_service = ConversationService()
             reply_metadata = {"reply_to_customer_message_id": int(customer_message.id)}
@@ -195,6 +213,8 @@ async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object
 
                 if not reply_text:
                     reply_text = integration.fallback_message or "Support is temporarily unavailable. Please try again later."
+
+                reply_text = format_for_whatsapp(reply_text)
 
                 await conversation_service.save_whatsapp_message(
                     db,
@@ -221,6 +241,13 @@ async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object
                 db.add(integration)
                 db.add(customer_message)
                 await db.commit()
+
+                try:
+                    from backend.tasks.whatsapp_outbox import deliver_pending_messages
+                    deliver_pending_messages.delay()
+                except Exception as exc:
+                    logger.warning("Could not trigger immediate WhatsApp outbox delivery: %s", exc)
+
                 return {"status": "success", "customer_message_id": int(customer_message.id)}
             except QueryInfrastructureError:
                 WHATSAPP_WEBHOOK_FAILURES_TOTAL.labels(reason="query_infrastructure").inc()

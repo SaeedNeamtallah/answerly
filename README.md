@@ -333,7 +333,7 @@ The legacy `/bot/config` and `telegram_bot/` active-project flow remains for dem
 Run the end-to-end smoke test against a running backend:
 
 ```powershell
-python tools/test_all.py
+python scripts/tools/test_all.py
 ```
 
 Optional environment variables:
@@ -347,21 +347,868 @@ Optional environment variables:
 
 Backend framework/request-parsing dependencies are pinned past the audit findings in `backend/requirements.txt` (`fastapi`, `starlette`, `python-multipart`, and `python-dotenv`). The Next.js workspace uses a `pnpm` override to keep transitive `postcss` on `8.5.12`.
 
-## Repository Layout
+## Repository Layout & Complete File Tree
+
+### High-Level Architecture Overview
+
+| Directory / File | Description |
+| :--- | :--- |
+| `backend/` | FastAPI backend application (routes, controllers, services, database models & migrations, Pydantic schemas, legacy bot, vector/LLM providers, Celery tasks, security policies, tests) |
+| `frontend-next/` | Production Next.js 14 App Router UI (port 3001) for company admin & platform owner dashboards |
+| `docker/` | Container orchestration, Dockerfiles, Prometheus, Grafana, and Nginx configurations |
+| `infra/` | Production Azure infrastructure templates (Bicep, JSON configurations) |
+| `scripts/` | Unified automation and tooling scripts: `admin/`, `deploy/`, `dev/`, `tools/` |
+| `docs/` | Unified documentation hub: `architecture/`, `security-specs/`, `reports/`, `notes/`, `presentation/` |
+| `specs/` | Spec-Kit feature specifications, design plans, checklists, and roadmap tasks |
+| `whatsapp-bridge/` | Baileys Node.js microservice bridge for WhatsApp integration |
+| `uploads/` | Active runtime storage: configurations (`uploads/config/`), ingested document files, and logs |
+| `tmp/` | Temporary local runtime artifacts (gitignored) |
+| `app_config.example.json` | Template configuration for RAG retrieval and provider parameters |
+| `bot_config.example.json` | Template configuration for Telegram bot integration parameters |
+| `AGENTS.md` | Primary agent operational map, architecture rules, and repo index |
+| `README.md` | Primary developer documentation and repository guide |
+
+### Complete File Hierarchy (From Level 1 to Leaf)
 
 ```text
-backend/        FastAPI app, routes, services, providers, tasks
-backend/templates/ Prompt templates used by answer and query services
-docker/         Dockerfile and docker-compose setup
-frontend-next/  Next.js App Router dashboard migration
-telegram_bot/   Legacy single-bot integration
-scripts/dev/    setup/start/stop scripts for local Windows workflow
-backend/alembic/ Database migration revisions
-docs/project-graph.md Runtime/API/service/data/frontend graph
-docs/notes/     reports and long-form notes (non-runtime docs)
-tools/          Utility scripts, including smoke test
-uploads/        Local uploaded files and runtime logs under uploads/logs/
-tmp/            Generated local artifacts
+.
+├── .agents/
+│   └── skills/
+│       ├── deployment-troubleshooter/
+│       │   └── SKILL.md
+│       ├── speckit-analyze/
+│       │   └── SKILL.md
+│       ├── speckit-azure-docker-redesign/
+│       │   └── SKILL.md
+│       ├── speckit-checklist/
+│       │   └── SKILL.md
+│       ├── speckit-clarify/
+│       │   └── SKILL.md
+│       ├── speckit-constitution/
+│       │   └── SKILL.md
+│       ├── speckit-git-commit/
+│       │   └── SKILL.md
+│       ├── speckit-git-feature/
+│       │   └── SKILL.md
+│       ├── speckit-git-initialize/
+│       │   └── SKILL.md
+│       ├── speckit-git-remote/
+│       │   └── SKILL.md
+│       ├── speckit-git-validate/
+│       │   └── SKILL.md
+│       ├── speckit-implement/
+│       │   └── SKILL.md
+│       ├── speckit-plan/
+│       │   └── SKILL.md
+│       ├── speckit-specify/
+│       │   └── SKILL.md
+│       ├── speckit-tasks/
+│       │   └── SKILL.md
+│       └── speckit-taskstoissues/
+│           └── SKILL.md
+├── .code-review-graph/
+│   ├── .gitignore
+│   ├── graph.db
+│   ├── graph.html
+│   └── wiki/
+│       ├── backend-config.md
+│       ├── controllers-project.md
+│       ├── database-repr.md
+│       ├── frontend-security.md
+│       ├── index.md
+│       ├── llm-provider.md
+│       ├── models-incident.md
+│       ├── monitoring-metrics.md
+│       ├── routes-admin.md
+│       ├── security-access.md
+│       ├── services-service.md
+│       ├── tasks-process.md
+│       ├── telegram-bot-bot.md
+│       ├── tests-tests.md
+│       ├── tools-squad.md
+│       ├── utils-task.md
+│       └── versions-upgrade.md
+├── .code-review-graphignore
+├── .codebase-memory/
+│   ├── .gitattributes
+│   ├── artifact.json
+│   └── graph.db.zst
+├── .codex/
+│   └── config.toml
+├── .continue/
+│   ├── README.md
+│   └── checks/
+│       ├── backend-review.md
+│       ├── frontend-review.md
+│       └── security-review.md
+├── .dockerignore
+├── .env
+├── .env.example
+├── .github/
+│   ├── copilot-instructions.md
+│   ├── prompts/
+│   │   └── squad-workflow.prompt.md
+│   └── workflows/
+│       └── secret-scan.yml
+├── .gitignore
+├── .serena/
+│   ├── .gitignore
+│   ├── cache/
+│   │   └── python/
+│   ├── memories/
+│   └── project.yml
+├── .specify/
+│   ├── extensions/
+│   │   ├── .registry
+│   │   └── git/
+│   │       ├── README.md
+│   │       ├── commands/
+│   │       │   ├── speckit.git.commit.md
+│   │       │   ├── speckit.git.feature.md
+│   │       │   ├── speckit.git.initialize.md
+│   │       │   ├── speckit.git.remote.md
+│   │       │   └── speckit.git.validate.md
+│   │       ├── config-template.yml
+│   │       ├── extension.yml
+│   │       ├── git-config.yml
+│   │       └── scripts/
+│   │           ├── bash/
+│   │           │   ├── auto-commit.sh
+│   │           │   ├── create-new-feature.sh
+│   │           │   ├── git-common.sh
+│   │           │   └── initialize-repo.sh
+│   │           └── powershell/
+│   │               ├── auto-commit.ps1
+│   │               ├── create-new-feature.ps1
+│   │               ├── git-common.ps1
+│   │               └── initialize-repo.ps1
+│   ├── extensions.yml
+│   ├── feature.json
+│   ├── init-options.json
+│   ├── integration.json
+│   ├── integrations/
+│   │   ├── agy.manifest.json
+│   │   ├── codex.manifest.json
+│   │   └── speckit.manifest.json
+│   ├── memory/
+│   │   └── constitution.md
+│   ├── scripts/
+│   │   └── powershell/
+│   │       ├── check-prerequisites.ps1
+│   │       ├── common.ps1
+│   │       ├── create-new-feature.ps1
+│   │       └── setup-plan.ps1
+│   ├── templates/
+│   │   ├── checklist-template.md
+│   │   ├── constitution-template.md
+│   │   ├── plan-template.md
+│   │   ├── spec-template.md
+│   │   └── tasks-template.md
+│   └── workflows/
+│       ├── speckit/
+│       │   └── workflow.yml
+│       └── workflow-registry.json
+├── AGENTS.md
+├── LICENSE
+├── README.md
+├── app_config.example.json
+├── backend/
+│   ├── ENDPOINTS.md
+│   ├── __init__.py
+│   ├── alembic/
+│   │   ├── README
+│   │   ├── alembic.ini
+│   │   ├── env.py
+│   │   ├── init-db.sql
+│   │   ├── script.py.mako
+│   │   └── versions/
+│   │       ├── 20260416_01_add_users_and_project_owner.py
+│   │       ├── 20260420_01_convert_chunk_embedding_to_pgvector.py
+│   │       ├── 20260420_02_add_pgvector_hnsw_indexes.py
+│   │       ├── 20260427_01_add_b2b_telegram_saas.py
+│   │       ├── 20260428_01_add_incident_response_tables.py
+│   │       ├── 20260429_01_add_delivery_status.py
+│   │       ├── 20260501_01_add_telegram_outbox_claim_lease.py
+│   │       ├── 20260616_01_telegram_production_hardening.py
+│   │       ├── 20260617_01_add_google_oauth_to_users.py
+│   │       ├── 20260617_02_security_event_hardening.py
+│   │       ├── 20260619_01_remove_mfa_columns.py
+│   │       ├── 2bf0e9a9148a_add_system_prompt_to_bot_integrations.py
+│   │       ├── 3539647e7139_add_roleassignmenthistory.py
+│   │       ├── 6f15336dd770_add_mfa_columns_to_user_model.py
+│   │       ├── b02f562eab1b_add_securityeventrecord.py
+│   │       └── b4a93309a816_add_whatsapp_integration_models.py
+│   ├── celery_app.py
+│   ├── config.py
+│   ├── controllers/
+│   │   ├── __init__.py
+│   │   ├── document_controller.py
+│   │   ├── incident_controller.py
+│   │   ├── project_controller.py
+│   │   └── query_controller.py
+│   ├── database/
+│   │   ├── __init__.py
+│   │   ├── connection.py
+│   │   └── models.py
+│   ├── flowerconfig.py
+│   ├── helpers/
+│   ├── init_database.py
+│   ├── legacy_telegram_bot/
+│   │   ├── __init__.py
+│   │   ├── bot.py
+│   │   ├── config.py
+│   │   └── handlers.py
+│   ├── main.py
+│   ├── models/
+│   │   ├── __init__.py
+│   │   └── incident_models.py
+│   ├── monitoring/
+│   │   ├── __init__.py
+│   │   ├── celery_metrics.py
+│   │   └── metrics.py
+│   ├── providers/
+│   │   ├── __init__.py
+│   │   ├── llm/
+│   │   │   ├── __init__.py
+│   │   │   ├── cohere_provider.py
+│   │   │   ├── enums.py
+│   │   │   ├── exceptions.py
+│   │   │   ├── factory.py
+│   │   │   ├── gemini_provider.py
+│   │   │   ├── interface.py
+│   │   │   └── openai_compat_provider.py
+│   │   └── vectordb/
+│   │       ├── __init__.py
+│   │       ├── enums.py
+│   │       ├── factory.py
+│   │       ├── interface.py
+│   │       ├── pgvector_provider.py
+│   │       └── qdrant_provider.py
+│   ├── requirements.txt
+│   ├── routes/
+│   │   ├── __init__.py
+│   │   ├── admin_console.py
+│   │   ├── admin_observability.py
+│   │   ├── admin_roles.py
+│   │   ├── admin_users.py
+│   │   ├── alerts.py
+│   │   ├── app_config.py
+│   │   ├── auth.py
+│   │   ├── auth_oauth.py
+│   │   ├── bot_config.py
+│   │   ├── bot_integrations.py
+│   │   ├── conversations.py
+│   │   ├── documents.py
+│   │   ├── health.py
+│   │   ├── incidents.py
+│   │   ├── projects.py
+│   │   ├── query.py
+│   │   ├── security.py
+│   │   ├── stats.py
+│   │   ├── telegram_webhook.py
+│   │   ├── whatsapp_integrations.py
+│   │   └── whatsapp_webhook.py
+│   ├── runtime_config.py
+│   ├── scripts/
+│   │   ├── __init__.py
+│   │   └── sync_telegram_webhooks.py
+│   ├── security/
+│   │   ├── __init__.py
+│   │   ├── auth.py
+│   │   ├── client_ip.py
+│   │   ├── event_service.py
+│   │   ├── jwt_utils.py
+│   │   ├── middleware.py
+│   │   ├── rate_limit.py
+│   │   ├── sanitization.py
+│   │   └── security_event.py
+│   ├── services/
+│   │   ├── __init__.py
+│   │   ├── admin_service.py
+│   │   ├── answer_service.py
+│   │   ├── auth_service.py
+│   │   ├── bot_integration_service.py
+│   │   ├── chunking_service.py
+│   │   ├── conversation_service.py
+│   │   ├── customer_bot_query_service.py
+│   │   ├── document_loader.py
+│   │   ├── embedding_service.py
+│   │   ├── file_service.py
+│   │   ├── incident_management_service.py
+│   │   ├── incident_service.py
+│   │   ├── login_security_service.py
+│   │   ├── oauth_service.py
+│   │   ├── observability_service.py
+│   │   ├── query_service.py
+│   │   ├── security_dashboard_service.py
+│   │   ├── telegram_api_service.py
+│   │   ├── telegram_webhook_service.py
+│   │   ├── token_crypto_service.py
+│   │   ├── token_encryption_service.py
+│   │   ├── whatsapp_integration_service.py
+│   │   └── whatsapp_webhook_service.py
+│   ├── shared_config_paths.py
+│   ├── tasks/
+│   │   ├── __init__.py
+│   │   ├── data_indexing.py
+│   │   ├── file_processing.py
+│   │   ├── maintenance.py
+│   │   ├── process_workflow.py
+│   │   ├── security.py
+│   │   ├── telegram_outbox.py
+│   │   ├── telegram_query.py
+│   │   ├── whatsapp_outbox.py
+│   │   └── whatsapp_query.py
+│   ├── templates/
+│   │   ├── answer_prompt_ar.txt
+│   │   ├── answer_prompt_en.txt
+│   │   └── query_rewrite_prompt.txt
+│   ├── tests/
+│   │   ├── test_admin_observability.py
+│   │   ├── test_admin_service.py
+│   │   ├── test_app_config.py
+│   │   ├── test_b2b_telegram_saas.py
+│   │   ├── test_bot_integrations.py
+│   │   ├── test_company_project_scope.py
+│   │   ├── test_conversation_service.py
+│   │   ├── test_conversations.py
+│   │   ├── test_customer_bot_query_service.py
+│   │   ├── test_document_processing_celery_only.py
+│   │   ├── test_incidents_and_provider_runtime.py
+│   │   ├── test_legacy_bot_exclusion.py
+│   │   ├── test_platform_admin.py
+│   │   ├── test_production_security_fixes.py
+│   │   ├── test_query_controller.py
+│   │   ├── test_runtime_config_atomic.py
+│   │   ├── test_saas_auth.py
+│   │   ├── test_saas_models.py
+│   │   ├── test_security_regressions.py
+│   │   ├── test_security_routes.py
+│   │   ├── test_sync_telegram_webhooks.py
+│   │   ├── test_telegram_api_service.py
+│   │   ├── test_telegram_outbox_task.py
+│   │   ├── test_telegram_webhook_service.py
+│   │   ├── test_token_encryption_service.py
+│   │   ├── test_whatsapp_integrations.py
+│   │   ├── test_whatsapp_outbox.py
+│   │   ├── test_whatsapp_status.py
+│   │   └── test_whatsapp_webhook.py
+│   └── utils/
+│       ├── __init__.py
+│       ├── idempotency_manager.py
+│       ├── prompt_templates.py
+│       └── task_tracking.py
+├── bot_config.example.json
+├── docker/
+│   ├── backend.Dockerfile
+│   ├── docker-compose.yml
+│   ├── env/
+│   │   ├── .env.example
+│   │   ├── .env.example.rabbitmq
+│   │   ├── .env.rabbitmq
+│   │   └── .env.redis
+│   ├── frontend.Dockerfile
+│   ├── grafana/
+│   │   ├── dashboards/
+│   │   │   ├── 23033-qdrant.json
+│   │   │   ├── fastapi-observability-18739.json
+│   │   │   ├── node-exporter-full-1860.json
+│   │   │   ├── postgres-exporter-12485.json
+│   │   │   └── ragmind-overview.json
+│   │   └── provisioning/
+│   │       ├── alerting/
+│   │       │   └── alerting.yml
+│   │       ├── dashboards/
+│   │       │   └── dashboards.yml
+│   │       ├── datasources/
+│   │       │   └── prometheus.yml
+│   │       └── plugins/
+│   │           └── apps.yml
+│   ├── nginx/
+│   │   └── nginx.conf
+│   ├── postgres/
+│   │   └── postgres_exporter.yml
+│   ├── prometheus/
+│   │   └── prometheus.yml
+│   ├── rabbitmq/
+│   │   └── rabbitmq.conf
+│   ├── ragmind.service
+│   └── whatsapp-bridge.Dockerfile
+├── docs/
+│   ├── architecture/
+│   │   ├── BIG_PROJECT_DOC.md
+│   │   ├── diagrams.md
+│   │   └── project-graph.md
+│   ├── notes/
+│   │   ├── backend-services-test-report-2026-06-12.md
+│   │   ├── codebase-memory-findings-report-2026-06-16.md
+│   │   ├── futurework.html
+│   │   ├── monitoring-dashboard-notes.md
+│   │   └── telegram-bot-customerservices-report-2026-06-15.md
+│   ├── presentation/
+│   │   ├── ANSWERLY.png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_33_07 AM (2).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_13 AM (1).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_13 AM (2).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_13 AM (3).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_13 AM (4).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_14 AM (5).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_14 AM (6).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_14 AM (7).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_15 AM (8).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (1).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (2).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (3).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (4).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (5).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (6).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (7).png
+│   │   ├── ChatGPT Image Jun 23, 2026, 01_37_25 AM (8).png
+│   │   ├── DOC-20260618-WA0025..pdf
+│   │   ├── Final Presentation.pdf
+│   │   ├── Final presentation.pptx
+│   │   ├── presentation.html
+│   │   └── telegram_whatsapp_discussion.html
+│   ├── reports/
+│   │   ├── 01-backend-test-suite-broken-at-collection.md
+│   │   ├── 02-frontend-build-readiness-broken.md
+│   │   ├── 03-browser-runtime-uses-docker-internal-backend-host.md
+│   │   ├── 04-whatsapp-session-persistence-wrong-path.md
+│   │   ├── 05-whatsapp-db-status-does-not-track-bridge-status.md
+│   │   ├── 06-whatsapp-bridge-reconnect-loop-for-unpaired-sessions.md
+│   │   ├── 07-security-center-not-properly-gated.md
+│   │   ├── 08-outbox-schedulers-too-aggressive.md
+│   │   ├── 09-host-tooling-node-path-broken.md
+│   │   ├── 10-python-alias-broken-on-host.md
+│   │   ├── 11-security-types-duplicated-and-drifting.md
+│   │   └── report.md
+│   └── security-specs/
+│       ├── 10_input_sanitization.md
+│       ├── 11_filename_sanitization.md
+│       ├── 12_file_upload_security.md
+│       ├── 13_project_ownership_isolation.md
+│       ├── 14_document_ownership_isolation.md
+│       ├── 15_query_rag_access_control.md
+│       ├── 16_vector_database_security.md
+│       ├── 17_background_task_security.md
+│       ├── 18_security_event_logging.md
+│       ├── 19_incident_management_system.md
+│       ├── 1_security_configuration_layer.md
+│       ├── 20_incident_lifecycle_enforcement.md
+│       ├── 21_incident_response_actions.md
+│       ├── 22_admin_user_controls.md
+│       ├── 23_security_center_dashboard_apis.md
+│       ├── 24_security_event_csv_export.md
+│       ├── 25_attack_simulation___soc_demo_mode.md
+│       ├── 26_frontend_security_behavior.md
+│       ├── 27_runtime_configuration_security.md
+│       ├── 28_bot_configuration_security.md
+│       ├── 29_error_handling_hardening.md
+│       ├── 2_jwt_authentication.md
+│       ├── 30_cors_hardening.md
+│       ├── 31_operational_security___availability_checks.md
+│       ├── 3_password_security.md
+│       ├── 4_username_validation_and_normalization.md
+│       ├── 5_service_account_security.md
+│       ├── 6_role-based_access_control.md
+│       ├── 7_account_status_enforcement.md
+│       ├── 8_login_brute-force_protection.md
+│       ├── 9_rate_limiting.md
+│       ├── secfront.md
+│       └── securityfeatures.md
+├── frontend-next/
+│   ├── .dockerignore
+│   ├── .env.local
+│   ├── .env.local.example
+│   ├── .gitignore
+│   ├── AGENTS.md
+│   ├── CLAUDE.md
+│   ├── README.md
+│   ├── components.json
+│   ├── eslint.config.mjs
+│   ├── next-env.d.ts
+│   ├── next.config.ts
+│   ├── package.json
+│   ├── playwright.config.ts
+│   ├── pnpm-lock.yaml
+│   ├── pnpm-workspace.yaml
+│   ├── postcss.config.mjs
+│   ├── public/
+│   │   └── ANSWERLY.png
+│   ├── src/
+│   │   ├── app/
+│   │   │   ├── (admin)/
+│   │   │   │   ├── admin/
+│   │   │   │   │   ├── bots/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   ├── companies/
+│   │   │   │   │   │   ├── [companyId]/
+│   │   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   ├── conversations/
+│   │   │   │   │   │   ├── [conversationId]/
+│   │   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   ├── errors/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   ├── layout.tsx
+│   │   │   │   │   ├── observability/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   ├── page.tsx
+│   │   │   │   │   ├── roles/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   ├── settings/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   └── stats/
+│   │   │   │   │       ├── StatsContent.tsx
+│   │   │   │   │       └── page.tsx
+│   │   │   │   └── loading.tsx
+│   │   │   ├── (auth)/
+│   │   │   │   ├── forgot-password/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── layout.tsx
+│   │   │   │   ├── login/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── reset-password/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   └── signup/
+│   │   │   │       └── page.tsx
+│   │   │   ├── (company)/
+│   │   │   │   ├── account/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── ai-settings/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── conversations/
+│   │   │   │   │   ├── [conversationId]/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── dashboard/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── knowledge-bases/
+│   │   │   │   │   ├── [projectId]/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── layout.tsx
+│   │   │   │   ├── loading.tsx
+│   │   │   │   ├── onboarding/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── security/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── smart-chat/
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── telegram-bots/
+│   │   │   │   │   ├── [botId]/
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   └── page.tsx
+│   │   │   │   └── whatsapp-bots/
+│   │   │   │       ├── [botId]/
+│   │   │   │       │   └── page.tsx
+│   │   │   │       └── page.tsx
+│   │   │   ├── error.tsx
+│   │   │   ├── favicon.ico
+│   │   │   ├── forbidden/
+│   │   │   │   └── page.tsx
+│   │   │   ├── globals.css
+│   │   │   ├── layout.tsx
+│   │   │   ├── not-found.tsx
+│   │   │   ├── page.tsx
+│   │   │   ├── providers.tsx
+│   │   │   └── robots.ts
+│   │   ├── components/
+│   │   │   ├── admin/
+│   │   │   │   ├── AdminBotsTable.tsx
+│   │   │   │   ├── AdminConversationsTable.tsx
+│   │   │   │   ├── AdminErrorsFeed.tsx
+│   │   │   │   ├── AdminMetricCards.tsx
+│   │   │   │   ├── AdminObservabilityPanel.tsx
+│   │   │   │   ├── CompaniesTable.tsx
+│   │   │   │   ├── CompanyDetailTabs.tsx
+│   │   │   │   └── RoleManagement.tsx
+│   │   │   ├── bots/
+│   │   │   │   ├── BotCard.tsx
+│   │   │   │   ├── BotFormDrawer.tsx
+│   │   │   │   ├── BotReadinessChecklist.tsx
+│   │   │   │   ├── BotTable.tsx
+│   │   │   │   └── RotateTokenDialog.tsx
+│   │   │   ├── conversations/
+│   │   │   │   ├── ConversationFilters.tsx
+│   │   │   │   ├── ConversationList.tsx
+│   │   │   │   ├── ConversationMetadataPanel.tsx
+│   │   │   │   ├── ConversationThread.tsx
+│   │   │   │   ├── MessageBubble.tsx
+│   │   │   │   ├── ReplyComposer.tsx
+│   │   │   │   └── SourceMetadataPanel.tsx
+│   │   │   ├── dashboard/
+│   │   │   │   ├── BotHealthPanel.tsx
+│   │   │   │   ├── BotHealthPanelContent.tsx
+│   │   │   │   ├── KnowledgeBaseReadiness.tsx
+│   │   │   │   ├── RecentConversations.tsx
+│   │   │   │   └── SetupChecklist.tsx
+│   │   │   ├── knowledge-bases/
+│   │   │   │   ├── DocumentsTable.tsx
+│   │   │   │   ├── KnowledgeBaseCard.tsx
+│   │   │   │   ├── KnowledgeBaseFormDialog.tsx
+│   │   │   │   ├── KnowledgeBaseTable.tsx
+│   │   │   │   ├── LinkedBotsPanel.tsx
+│   │   │   │   ├── TestChatPanel.tsx
+│   │   │   │   └── UploadDocumentCard.tsx
+│   │   │   ├── layout/
+│   │   │   │   ├── AppShell.tsx
+│   │   │   │   ├── MobileNav.tsx
+│   │   │   │   ├── PageHeader.tsx
+│   │   │   │   ├── RoleGuard.tsx
+│   │   │   │   ├── Sidebar.tsx
+│   │   │   │   └── Topbar.tsx
+│   │   │   ├── security/
+│   │   │   │   ├── EventsFeed.tsx
+│   │   │   │   ├── IncidentDetailsDrawer.tsx
+│   │   │   │   ├── IncidentsTab.tsx
+│   │   │   │   └── OverviewStats.tsx
+│   │   │   ├── shared/
+│   │   │   │   ├── AnimatedAuthBranding.tsx
+│   │   │   │   ├── AnswerlyLogo.tsx
+│   │   │   │   ├── BackendUnavailableBanner.tsx
+│   │   │   │   ├── ConfirmDialog.tsx
+│   │   │   │   ├── DangerZone.tsx
+│   │   │   │   ├── DataTable.tsx
+│   │   │   │   ├── DataTablePagination.tsx
+│   │   │   │   ├── DataTableToolbar.tsx
+│   │   │   │   ├── EmptyState.tsx
+│   │   │   │   ├── ErrorState.tsx
+│   │   │   │   ├── FormSection.tsx
+│   │   │   │   ├── LoadingState.tsx
+│   │   │   │   ├── MetricCard.tsx
+│   │   │   │   ├── ReadinessChecklist.tsx
+│   │   │   │   └── StatusBadge.tsx
+│   │   │   ├── ui/
+│   │   │   │   ├── alert-dialog.tsx
+│   │   │   │   ├── alert.tsx
+│   │   │   │   ├── avatar.tsx
+│   │   │   │   ├── badge.tsx
+│   │   │   │   ├── button.tsx
+│   │   │   │   ├── card.tsx
+│   │   │   │   ├── chart.tsx
+│   │   │   │   ├── checkbox.tsx
+│   │   │   │   ├── dialog.tsx
+│   │   │   │   ├── drawer.tsx
+│   │   │   │   ├── dropdown-menu.tsx
+│   │   │   │   ├── empty.tsx
+│   │   │   │   ├── input.tsx
+│   │   │   │   ├── label.tsx
+│   │   │   │   ├── progress.tsx
+│   │   │   │   ├── scroll-area.tsx
+│   │   │   │   ├── select.tsx
+│   │   │   │   ├── separator.tsx
+│   │   │   │   ├── sheet.tsx
+│   │   │   │   ├── skeleton.tsx
+│   │   │   │   ├── sonner.tsx
+│   │   │   │   ├── switch.tsx
+│   │   │   │   ├── table.tsx
+│   │   │   │   ├── tabs.tsx
+│   │   │   │   ├── textarea.tsx
+│   │   │   │   └── tooltip.tsx
+│   │   │   └── whatsapp-bots/
+│   │   │       ├── WhatsAppBotFormDrawer.tsx
+│   │   │       └── WhatsAppBotTable.tsx
+│   │   ├── lib/
+│   │   │   ├── api/
+│   │   │   │   ├── admin-roles.ts
+│   │   │   │   ├── admin.ts
+│   │   │   │   ├── auth.ts
+│   │   │   │   ├── botIntegrations.ts
+│   │   │   │   ├── client.ts
+│   │   │   │   ├── config.ts
+│   │   │   │   ├── conversations.ts
+│   │   │   │   ├── documents.ts
+│   │   │   │   ├── health.ts
+│   │   │   │   ├── incidents.ts
+│   │   │   │   ├── projects.ts
+│   │   │   │   ├── query.ts
+│   │   │   │   ├── queryKeys.ts
+│   │   │   │   ├── security.ts
+│   │   │   │   └── whatsappIntegrations.ts
+│   │   │   ├── auth/
+│   │   │   │   ├── permissions.ts
+│   │   │   │   ├── redirects.ts
+│   │   │   │   └── session.ts
+│   │   │   ├── types/
+│   │   │   │   ├── admin.ts
+│   │   │   │   ├── auth.ts
+│   │   │   │   ├── bot.ts
+│   │   │   │   ├── common.ts
+│   │   │   │   ├── config.ts
+│   │   │   │   ├── conversation.ts
+│   │   │   │   ├── document.ts
+│   │   │   │   ├── project.ts
+│   │   │   │   ├── query.ts
+│   │   │   │   └── security.ts
+│   │   │   ├── utils/
+│   │   │   │   ├── cn.ts
+│   │   │   │   ├── dates.ts
+│   │   │   │   ├── formatters.ts
+│   │   │   │   └── status.ts
+│   │   │   └── validation/
+│   │   │       └── common.ts
+│   │   └── store/
+│   │       └── auth-store.ts
+│   ├── tests/
+│   │   ├── e2e/
+│   │   │   ├── admin-observability.spec.ts
+│   │   │   ├── company-backend-bound.spec.ts
+│   │   │   └── helpers/
+│   │   │       └── auth.ts
+│   │   └── take_screenshot.mjs
+│   ├── tsconfig.json
+│   └── tsconfig.tsbuildinfo
+├── infra/
+│   └── azure/
+│       ├── README.md
+│       ├── main.bicep
+│       ├── main.example.bicepparam
+│       └── main.json
+├── scratch/
+│   ├── create_accounts_for_user.py
+│   ├── create_azure_users_directly.py
+│   ├── create_users_on_azure.py
+│   ├── gen_whatsapp_outbox.py
+│   ├── gen_whatsapp_query.py
+│   ├── rewrite.py
+│   ├── scratch_check_bots.py
+│   ├── scratch_get_secret.py
+│   ├── test_api.py
+│   ├── test_init.py
+│   └── update_readme_tree.py
+├── scripts/
+│   ├── admin/
+│   │   ├── check_user.py
+│   │   ├── create_owner.py
+│   │   ├── create_sec_eng.py
+│   │   ├── delete_all_except_ownersaeed.py
+│   │   ├── fix_owner.py
+│   │   ├── list_users.py
+│   │   ├── reset_password.py
+│   │   └── reset_saeed.py
+│   ├── deploy/
+│   │   ├── azure-deploy.ps1
+│   │   ├── exclude.txt
+│   │   ├── run_on_azure.py
+│   │   └── sync-telegram-webhooks.ps1
+│   ├── dev/
+│   │   ├── load_env.ps1
+│   │   ├── newstart.bat
+│   │   ├── parse_env.py
+│   │   ├── run_hybrid_dev.bat
+│   │   ├── setup.bat
+│   │   ├── start.bat
+│   │   └── stop.bat
+│   └── tools/
+│       ├── check_agents_sync.py
+│       ├── combine_code.py
+│       ├── frontend_backend_binding_audit.py
+│       ├── mcp-tests/
+│       │   ├── package-lock.json
+│       │   └── package.json
+│       ├── squad_mcp_server.py
+│       └── test_all.py
+├── specs/
+│   ├── 002-production-security-fixes/
+│   │   ├── checklists/
+│   │   │   └── requirements.md
+│   │   ├── contracts/
+│   │   │   └── api-changes.md
+│   │   ├── data-model.md
+│   │   ├── plan.md
+│   │   ├── quickstart.md
+│   │   ├── research.md
+│   │   ├── spec.md
+│   │   └── tasks.md
+│   ├── 003-frontend-ui-upgrade/
+│   │   ├── api-binding-inventory.md
+│   │   ├── block-map.md
+│   │   ├── checklists/
+│   │   │   └── requirements.md
+│   │   ├── contracts/
+│   │   │   ├── admin-observability-api.md
+│   │   │   └── ui-block-upgrade-contract.md
+│   │   ├── data-model.md
+│   │   ├── design-reference.md
+│   │   ├── implementation-notes.md
+│   │   ├── plan.md
+│   │   ├── quickstart.md
+│   │   ├── research.md
+│   │   ├── spec.md
+│   │   ├── tasks.md
+│   │   └── validation-evidence.md
+│   ├── 004-add-security-features/
+│   │   ├── checklists/
+│   │   │   └── requirements.md
+│   │   ├── data-model.md
+│   │   ├── final-security-validation-report.md
+│   │   ├── plan.md
+│   │   ├── quickstart.md
+│   │   ├── remediation-tracker.md
+│   │   ├── research.md
+│   │   ├── spec.md
+│   │   └── tasks.md
+│   ├── 005-sec-eng-dashboard/
+│   │   ├── plan.md
+│   │   └── spec.md
+│   ├── 006-bot-system-prompt/
+│   │   ├── checklists/
+│   │   │   └── requirements.md
+│   │   ├── data-model.md
+│   │   ├── plan.md
+│   │   ├── quickstart.md
+│   │   ├── research.md
+│   │   ├── spec.md
+│   │   ├── tasks.md
+│   │   └── walkthrough.md
+│   ├── 007-whatsapp-integration/
+│   │   ├── checklists/
+│   │   │   └── requirements.md
+│   │   ├── data-model.md
+│   │   ├── plan.md
+│   │   ├── quickstart.md
+│   │   ├── research.md
+│   │   ├── spec.md
+│   │   └── tasks.md
+│   └── 008-new-front/
+│       └── TASK.md
+├── tmp/
+├── uploads/
+│   ├── .gitkeep
+│   ├── celerybeat-schedule
+│   ├── config/
+│   │   ├── app_config.json
+│   │   └── bot_config.json
+│   ├── logs/
+│   │   ├── backend_logs.txt
+│   │   ├── boot.log
+│   │   ├── docker_ps.log
+│   │   ├── frontend_next.log
+│   │   ├── newstart.log
+│   │   ├── ngrok-backend.err.log
+│   │   ├── ngrok-backend.out.log
+│   │   ├── out2.log
+│   │   ├── start.log
+│   │   └── stop.log
+│   ├── project_1/
+│   ├── project_169/
+│   ├── project_170/
+│   ├── project_3/
+│   ├── project_5/
+│   ├── project_8/
+│   ├── project_9/
+│   ├── prometheus_multiproc/
+│   └── whatsapp_sessions/
+└── whatsapp-bridge/
+    ├── .dockerignore
+    ├── package-lock.json
+    ├── package.json
+    ├── src/
+    │   ├── index.ts
+    │   └── whatsappClient.ts
+    └── tsconfig.json
 ```
 
 ## Repository Hygiene

@@ -2,12 +2,13 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Plus } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
 import { Project } from "@/lib/types/project";
 import { BotIntegration } from "@/lib/types/bot";
+import { DEFAULT_ENTERPRISE_SYSTEM_PROMPT } from "@/lib/constants/prompts";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,24 +18,51 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
-const schema = z.object({
-  name: z.string().min(1, "Name is required"),
-  project_id: z.number().min(1, "Project is required"),
-  bot_token: z.string().optional(),
-  fallback_message: z
-    .string()
-    .optional()
-    .transform((value) => {
-      const trimmed = String(value || "").trim();
-      return trimmed ? trimmed : null;
-    }),
-  system_prompt: z.string().optional().transform((value) => { const trimmed = String(value || "").trim(); return trimmed ? trimmed : null; }),
-  show_sources_to_customer: z.boolean().default(false),
-  human_handoff_enabled: z.boolean().default(true),
-});
+const createBotSchema = (isEditing: boolean) =>
+  z
+    .object({
+      name: z.string().min(1, "Name is required"),
+      project_id: z.number().min(1, "Project is required"),
+      bot_token: z.string().optional(),
+      fallback_message: z
+        .string()
+        .optional()
+        .transform((value) => {
+          const trimmed = String(value || "").trim();
+          return trimmed ? trimmed : null;
+        }),
+      system_prompt: z.string().optional().transform((value) => { const trimmed = String(value || "").trim(); return trimmed ? trimmed : null; }),
+      show_sources_to_customer: z.boolean().default(false),
+      human_handoff_enabled: z.boolean().default(true),
+    })
+    .superRefine((data, ctx) => {
+      if (!isEditing) {
+        const token = data.bot_token?.trim() || "";
+        if (!token) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "BotFather token is required",
+            path: ["bot_token"],
+          });
+        } else if (token.length < 10) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "BotFather token must be at least 10 characters",
+            path: ["bot_token"],
+          });
+        } else if (token.length > 256) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "BotFather token cannot exceed 256 characters",
+            path: ["bot_token"],
+          });
+        }
+      }
+    });
 
-type BotFormInput = z.input<typeof schema>;
-export type BotFormValues = z.output<typeof schema>;
+type BotSchema = ReturnType<typeof createBotSchema>;
+type BotFormInput = z.input<BotSchema>;
+export type BotFormValues = z.output<BotSchema>;
 
 export function BotFormDrawer({
   projects,
@@ -51,6 +79,9 @@ export function BotFormDrawer({
   triggerLabel?: string;
   trigger?: React.ReactNode;
 }) {
+  const isEditing = Boolean(initialValues);
+  const schema = useMemo(() => createBotSchema(isEditing), [isEditing]);
+
   const form = useForm<BotFormInput, unknown, BotFormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -58,7 +89,7 @@ export function BotFormDrawer({
       project_id: initialValues?.project_id || 0,
       bot_token: "",
       fallback_message: initialValues?.fallback_message || "",
-      system_prompt: initialValues?.system_prompt || "",
+      system_prompt: initialValues?.system_prompt || DEFAULT_ENTERPRISE_SYSTEM_PROMPT,
       show_sources_to_customer: initialValues?.show_sources_to_customer || false,
       human_handoff_enabled: initialValues?.human_handoff_enabled ?? true,
     },
@@ -74,7 +105,7 @@ export function BotFormDrawer({
       project_id: initialValues.project_id,
       bot_token: "",
       fallback_message: initialValues.fallback_message || "",
-      system_prompt: initialValues.system_prompt || "",
+      system_prompt: initialValues.system_prompt || DEFAULT_ENTERPRISE_SYSTEM_PROMPT,
       show_sources_to_customer: initialValues.show_sources_to_customer || false,
       human_handoff_enabled: initialValues.human_handoff_enabled ?? true,
     });
@@ -104,11 +135,17 @@ export function BotFormDrawer({
           <div className="flex flex-col gap-2">
             <Label htmlFor="bot-name">Bot name</Label>
             <Input id="bot-name" {...form.register("name")} />
+            {form.formState.errors.name && (
+              <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
+            )}
           </div>
           {!initialValues ? (
             <div className="flex flex-col gap-2">
               <Label htmlFor="bot-token">BotFather token</Label>
               <Input id="bot-token" type="password" {...form.register("bot_token")} />
+              {form.formState.errors.bot_token && (
+                <p className="text-xs text-destructive">{form.formState.errors.bot_token.message}</p>
+              )}
             </div>
           ) : null}
           <div className="flex flex-col gap-2">
@@ -132,8 +169,26 @@ export function BotFormDrawer({
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="bot-system-prompt">System Prompt / Persona</Label>
-            <Textarea id="bot-system-prompt" rows={4} placeholder="e.g. You are a legal expert bot..." {...form.register("system_prompt")} />
+            <div className="flex items-center justify-between">
+              <Label htmlFor="bot-system-prompt">التعليمات والشخصية (System Prompt / Persona)</Label>
+              <button
+                type="button"
+                onClick={() => form.setValue("system_prompt", DEFAULT_ENTERPRISE_SYSTEM_PROMPT, { shouldDirty: true })}
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium"
+              >
+                استعادة البرومبت المؤسسي الصارم
+              </button>
+            </div>
+            <Textarea
+              id="bot-system-prompt"
+              rows={6}
+              placeholder="اكتب تعليمات الأجنت وشخصيته..."
+              {...form.register("system_prompt")}
+              className="font-mono text-xs leading-relaxed"
+            />
+            <p className="text-xs text-slate-500">
+              مضبوط مسبقاً بالبرومبت المؤسسي الصارم لضمان الدقة وعدم الهلوسة وحد أقصى 700 حرف للرسالة. يمكنك تعديله بحرية.
+            </p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="bot-fallback-message">Fallback message</Label>

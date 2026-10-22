@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Boxes, Database, FileText, RefreshCw, UploadCloud } from "lucide-react";
 
 import { listBotIntegrations } from "@/lib/api/botIntegrations";
+import { getApiErrorMessage } from "@/lib/api/client";
 import {
   deleteDocument,
   getTask,
@@ -62,6 +63,9 @@ export default function KnowledgeBaseDetailPage() {
       toast.success("Document uploaded");
       queryClient.invalidateQueries({ queryKey: ["documents", projectId] });
     },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to upload document"));
+    },
   });
 
   const [taskState, setTaskState] = useState<TaskStatusResponse | null>(null);
@@ -97,6 +101,9 @@ export default function KnowledgeBaseDetailPage() {
         toast.success(`Task ${task.task_id} queued`);
       }
     },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Document action failed"));
+    },
   });
 
   const reindexMutation = useMutation({
@@ -106,11 +113,17 @@ export default function KnowledgeBaseDetailPage() {
       setTaskState(task);
       toast.success("Project reindex queued");
     },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to reindex project"));
+    },
   });
 
   const queryMutation = useMutation({
     mutationFn: (question: string) => askProject(projectId, { query: question, language: "en" }),
     onSuccess: setChatResult,
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Query failed"));
+    },
   });
 
   if (projectQuery.isLoading || statsQuery.isLoading || documentsQuery.isLoading || botsQuery.isLoading) {

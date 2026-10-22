@@ -147,6 +147,31 @@ class TelegramOutboxTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(message.delivery_next_attempt_at)
         self.assertGreater(message.delivery_next_attempt_at, before)
 
+    async def test_outbox_worker_batch_leases_all_messages_upfront(self):
+        msg1 = FakeMessage(id=1, text="first", bot_integration_id=10, telegram_customer_id=20)
+        msg2 = FakeMessage(id=2, text="second", bot_integration_id=10, telegram_customer_id=20)
+        integration = SimpleNamespace(token_encrypted="encrypted")
+        customer = SimpleNamespace(chat_id="123")
+        fake_db = FakeDB([msg1, msg2], integration, customer)
+        session_maker = FakeSessionMaker(fake_db)
+
+        # When send_message is called for msg1, assert msg2 is already leased as 'sending'
+        async def verify_batch_lease(*args, **kwargs):
+            self.assertEqual(msg2.delivery_status, "sending")
+            return {"message_id": 99}
+
+        with (
+            patch("backend.tasks.telegram_outbox.create_async_engine", return_value=FakeEngine()),
+            patch("backend.tasks.telegram_outbox.async_sessionmaker", return_value=session_maker),
+            patch("backend.tasks.telegram_outbox.TokenCryptoService.decrypt_token", return_value="token"),
+            patch("backend.tasks.telegram_outbox.TelegramAPIService.send_message", side_effect=verify_batch_lease),
+        ):
+            result = await telegram_outbox._deliver_pending_messages()
+
+        self.assertEqual(result["sent"], 2)
+        self.assertEqual(msg1.delivery_status, "sent")
+        self.assertEqual(msg2.delivery_status, "sent")
+
 
 if __name__ == "__main__":
     unittest.main()

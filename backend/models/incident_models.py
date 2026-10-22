@@ -1,4 +1,7 @@
-"""Pydantic models for incident API requests and responses."""
+"""Pydantic schemas (DTOs) for incident API requests and responses.
+
+All relational database tables (SQLAlchemy models) are centrally defined in backend.database.models.
+"""
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional

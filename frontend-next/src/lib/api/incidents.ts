@@ -41,7 +41,10 @@ export const incidentsApi = {
     }),
 
   reopenIncident: (id: number) =>
-    apiRequest<Incident>(`/incidents/${id}/reopen`, { method: "POST" }),
+    apiRequest<Incident>(`/incidents/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "OPEN" }),
+    }),
 
   takeAction: (id: number, action_type: string, metadata?: Record<string, unknown>) =>
     apiRequest<Incident>(`/incidents/${id}/action`, {

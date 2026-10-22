@@ -43,7 +43,7 @@ services:
   frontend:
     build:
       context: ../frontend-next
-      dockerfile: Dockerfile
+      dockerfile: ../docker/frontend.Dockerfile
       args:
         NEXT_PUBLIC_API_BASE_URL: /api
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
@@ -264,7 +264,7 @@ services:
       - -c
       - |
         if [ "$${ENABLE_LEGACY_TELEGRAM_BOT:-0}" = "1" ] && [ -n "$${TELEGRAM_BOT_TOKEN}" ]; then
-          exec python -m telegram_bot.bot
+          exec python -m backend.legacy_telegram_bot.bot
         fi
         echo "Legacy Telegram polling bot is disabled; bot service is idle."
         exec sleep infinity
@@ -283,7 +283,7 @@ services:
   whatsapp_bridge:
     build:
       context: ../whatsapp-bridge
-      dockerfile: Dockerfile
+      dockerfile: ../docker/whatsapp-bridge.Dockerfile
     image: ragmind-whatsapp-bridge:local
     container_name: ragmind-whatsapp-bridge
     ports:

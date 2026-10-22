@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { Project } from "@/lib/types/project";
 import { WhatsAppIntegration } from "@/lib/api/whatsappIntegrations";
+import { DEFAULT_ENTERPRISE_SYSTEM_PROMPT } from "@/lib/constants/prompts";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,7 +59,7 @@ export function WhatsAppBotFormDrawer({
       project_id: initialValues?.project_id || 0,
       phone_number: initialValues?.phone_number || "",
       fallback_message: initialValues?.fallback_message || "",
-      system_prompt: initialValues?.system_prompt || "",
+      system_prompt: initialValues?.system_prompt || DEFAULT_ENTERPRISE_SYSTEM_PROMPT,
       show_sources_to_customer: initialValues?.show_sources_to_customer || false,
       human_handoff_enabled: initialValues?.human_handoff_enabled ?? true,
     },
@@ -74,7 +75,7 @@ export function WhatsAppBotFormDrawer({
       project_id: initialValues.project_id,
       phone_number: initialValues.phone_number || "",
       fallback_message: initialValues.fallback_message || "",
-      system_prompt: initialValues.system_prompt || "",
+      system_prompt: initialValues.system_prompt || DEFAULT_ENTERPRISE_SYSTEM_PROMPT,
       show_sources_to_customer: initialValues.show_sources_to_customer || false,
       human_handoff_enabled: initialValues.human_handoff_enabled ?? true,
     });
@@ -132,8 +133,26 @@ export function WhatsAppBotFormDrawer({
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="bot-system-prompt">System Prompt / Persona</Label>
-            <Textarea id="bot-system-prompt" rows={4} placeholder="e.g. You are a helpful WhatsApp assistant..." {...form.register("system_prompt")} />
+            <div className="flex items-center justify-between">
+              <Label htmlFor="bot-system-prompt">التعليمات والشخصية (System Prompt / Persona)</Label>
+              <button
+                type="button"
+                onClick={() => form.setValue("system_prompt", DEFAULT_ENTERPRISE_SYSTEM_PROMPT, { shouldDirty: true })}
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-medium"
+              >
+                استعادة البرومبت المؤسسي الصارم
+              </button>
+            </div>
+            <Textarea
+              id="bot-system-prompt"
+              rows={6}
+              placeholder="اكتب تعليمات الأجنت وشخصيته..."
+              {...form.register("system_prompt")}
+              className="font-mono text-xs leading-relaxed"
+            />
+            <p className="text-xs text-slate-500">
+              مضبوط مسبقاً بالبرومبت المؤسسي الصارم لضمان الدقة وعدم الهلوسة وحد أقصى 700 حرف للرسالة. يمكنك تعديله بحرية.
+            </p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="bot-fallback-message">Fallback message</Label>

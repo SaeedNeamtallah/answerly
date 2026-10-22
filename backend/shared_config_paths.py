@@ -11,6 +11,8 @@ _DEFAULT_SHARED_CONFIG_DIR = _PROJECT_ROOT / "uploads" / "config"
 _SHARED_CONFIG_DIR_ENV = "RAGMIND_SHARED_CONFIG_DIR"
 _APP_CONFIG_PATH_ENV = "RAGMIND_APP_CONFIG_PATH"
 _BOT_CONFIG_PATH_ENV = "RAGMIND_BOT_CONFIG_PATH"
+_SEED_APP_CONFIG_PATH = _PROJECT_ROOT / "app_config.example.json"
+_SEED_BOT_CONFIG_PATH = _PROJECT_ROOT / "bot_config.example.json"
 _LEGACY_APP_CONFIG_PATH = _PROJECT_ROOT / "app_config.json"
 _LEGACY_BOT_CONFIG_PATH = _PROJECT_ROOT / "bot_config.json"
 
@@ -49,9 +51,12 @@ def _ensure_shared_copy(config_path: Path, legacy_path: Path) -> Path:
 
 def get_app_config_path() -> Path:
     config_path = _resolve_config_path(filename="app_config.json", explicit_path_env=_APP_CONFIG_PATH_ENV)
-    return _ensure_shared_copy(config_path, _LEGACY_APP_CONFIG_PATH)
+    fallback = _SEED_APP_CONFIG_PATH if _SEED_APP_CONFIG_PATH.exists() else _LEGACY_APP_CONFIG_PATH
+    return _ensure_shared_copy(config_path, fallback)
 
 
 def get_bot_config_path() -> Path:
     config_path = _resolve_config_path(filename="bot_config.json", explicit_path_env=_BOT_CONFIG_PATH_ENV)
-    return _ensure_shared_copy(config_path, _LEGACY_BOT_CONFIG_PATH)
+    fallback = _SEED_BOT_CONFIG_PATH if _SEED_BOT_CONFIG_PATH.exists() else _LEGACY_BOT_CONFIG_PATH
+    return _ensure_shared_copy(config_path, fallback)
+

@@ -14,9 +14,14 @@ from backend.database.models import WhatsAppIntegration, User
 from backend.security.auth import require_company_dashboard_access
 from backend.services.whatsapp_integration_service import WhatsAppIntegrationError, WhatsAppIntegrationService
 from backend.config import settings
+from backend.runtime_config import get_runtime_value
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/whatsapp-integrations", tags=["WhatsApp Integrations"])
+
+def _get_bridge_url() -> str:
+    url = get_runtime_value("whatsapp_bridge_url", getattr(settings, "whatsapp_bridge_url", "http://127.0.0.1:3002"))
+    return (url or "http://127.0.0.1:3002").rstrip("/")
 
 def get_whatsapp_integration_service() -> WhatsAppIntegrationService:
     return WhatsAppIntegrationService()
@@ -176,12 +181,12 @@ async def delete_whatsapp_integration(
             raise HTTPException(status_code=404, detail="WhatsApp integration not found")
             
         # call bridge to delete session
-        bridge_url = "http://whatsapp_bridge:3002"
-        async with httpx.AsyncClient() as client:
+        bridge_url = _get_bridge_url()
+        async with httpx.AsyncClient(timeout=10.0) as client:
             try:
                 await client.delete(f"{bridge_url}/api/sessions/{integration.session_id}")
             except Exception as bridge_exc:
-                logger.warning(f"Could not delete session on bridge: {bridge_exc}")
+                logger.warning(f"Could not delete session on bridge ({bridge_url}): {bridge_exc}")
 
         await service.delete_integration(db, owner_id=current_user.id, integration_id=integration_id)
         return None
@@ -203,21 +208,25 @@ async def connect_whatsapp_session(
 
     await service.update_status(db, integration=integration, status="initializing")
 
-    bridge_url = "http://whatsapp_bridge:3002"
-    async with httpx.AsyncClient() as client:
+    bridge_url = _get_bridge_url()
+    async with httpx.AsyncClient(timeout=15.0) as client:
         try:
             res = await client.post(f"{bridge_url}/api/sessions/{integration.session_id}")
             res.raise_for_status()
             return {"success": True}
         except httpx.HTTPError as e:
-            logger.error(f"Error connecting to bridge: {e}")
+            err_detail = f"{type(e).__name__}: {str(e)}"
+            logger.error("Error connecting to WhatsApp bridge at %s: %s", bridge_url, err_detail)
             await service.update_status(
                 db,
                 integration=integration,
                 status="error",
-                last_error="Failed to connect session on WhatsApp bridge",
+                last_error=f"Failed to connect session on WhatsApp bridge ({err_detail})",
             )
-            raise HTTPException(status_code=500, detail="Failed to connect session on bridge")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to connect session on bridge: {err_detail}. Verify that WhatsApp Bridge is running at {bridge_url}",
+            )
 
 @router.get("/{integration_id}/session-status")
 async def get_whatsapp_session_status(
@@ -230,8 +239,8 @@ async def get_whatsapp_session_status(
     if not integration:
         raise HTTPException(status_code=404, detail="WhatsApp integration not found")
 
-    bridge_url = "http://whatsapp_bridge:3002"
-    async with httpx.AsyncClient() as client:
+    bridge_url = _get_bridge_url()
+    async with httpx.AsyncClient(timeout=10.0) as client:
         try:
             res = await client.get(f"{bridge_url}/api/sessions/{integration.session_id}/status")
             res.raise_for_status()

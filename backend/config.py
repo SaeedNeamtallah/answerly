@@ -21,10 +21,15 @@ class Settings(BaseSettings):
         default="",
         alias="GEMINI_API_KEY"
     )
-    llm_provider: str = Field(default="gemini", alias="LLM_PROVIDER")
-    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
-    gemini_lite_model: str = Field(default="gemini-2.5-lite-flash", alias="GEMINI_LITE_MODEL")
-    embedding_provider: str = Field(default="gemini", alias="EMBEDDING_PROVIDER")
+    llm_provider: str = Field(default="groq-gpt-oss-120b", alias="LLM_PROVIDER")
+    gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
+    gemini_3_8_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_3_8_MODEL")
+    gemini_3_7_model: str = Field(default="gemini-3.7-flash", alias="GEMINI_3_7_MODEL")
+    gemini_3_6_model: str = Field(default="gemini-3.6-flash", alias="GEMINI_3_6_MODEL")
+    gemini_3_5_model: str = Field(default="gemini-3.5-flash", alias="GEMINI_3_5_MODEL")
+    gemini_2_5_flash_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_2_5_FLASH_MODEL")
+    gemini_lite_model: str = Field(default="gemini-2.5-flash-lite", alias="GEMINI_LITE_MODEL")
+    embedding_provider: str = Field(default="cohere", alias="EMBEDDING_PROVIDER")
     gemini_embed_model: str = Field(
         default="models/gemini-embedding-001",
         alias="GEMINI_EMBED_MODEL"
@@ -33,6 +38,18 @@ class Settings(BaseSettings):
     cohere_embed_model: str = Field(
         default="embed-multilingual-v3.0",
         alias="COHERE_EMBED_MODEL"
+    )
+    cohere_chat_model: str = Field(
+        default="command-r-08-2024",
+        alias="COHERE_CHAT_MODEL"
+    )
+    cohere_aya_model: str = Field(
+        default="c4ai-aya-expanse-32b",
+        alias="COHERE_AYA_MODEL"
+    )
+    cohere_command_r7b_model: str = Field(
+        default="command-r7b-12-2024",
+        alias="COHERE_COMMAND_R7B_MODEL"
     )
     cohere_max_batch_tokens: int = Field(
         default=50000,
@@ -61,8 +78,16 @@ class Settings(BaseSettings):
         alias="OPENROUTER_FREE_MODEL"
     )
     openrouter_gemma_4_26b_a4b_model: str = Field(
-        default="google/gemma-4-26b-a4b-it",
+        default="google/gemma-4-26b-a4b-it:free",
         alias="OPENROUTER_GEMMA_4_26B_A4B_MODEL"
+    )
+    openrouter_minimax_m3_1_model: str = Field(
+        default="minimax/minimax-m3.1-flash:free",
+        alias="OPENROUTER_MINIMAX_M3_1_MODEL"
+    )
+    openrouter_nemotron_3_5_model: str = Field(
+        default="nvidia/nemotron-3.5-lightning:free",
+        alias="OPENROUTER_NEMOTRON_3_5_MODEL"
     )
     openrouter_site_url: str = Field(default="", alias="OPENROUTER_SITE_URL")
     openrouter_app_name: str = Field(default="", alias="OPENROUTER_APP_NAME")
@@ -71,6 +96,22 @@ class Settings(BaseSettings):
     groq_base_url: str = Field(
         default="https://api.groq.com/openai/v1",
         alias="GROQ_BASE_URL"
+    )
+    groq_gpt_oss_120b_model: str = Field(
+        default="openai/gpt-oss-120b",
+        alias="GROQ_GPT_OSS_120B_MODEL"
+    )
+    groq_qwen_3_8_27b_model: str = Field(
+        default="qwen/qwen3.8-27b",
+        alias="GROQ_QWEN_3_8_27B_MODEL"
+    )
+    groq_allam_2_7b_model: str = Field(
+        default="allam-2-7b",
+        alias="GROQ_ALLAM_2_7B_MODEL"
+    )
+    groq_gpt_oss_20b_model: str = Field(
+        default="openai/gpt-oss-20b",
+        alias="GROQ_GPT_OSS_20B_MODEL"
     )
     groq_llama_3_3_70b_versatile_model: str = Field(
         default="llama-3.3-70b-versatile",
@@ -81,8 +122,16 @@ class Settings(BaseSettings):
         default="https://api.cerebras.ai/v1",
         alias="CEREBRAS_BASE_URL"
     )
+    cerebras_gpt_oss_120b_model: str = Field(
+        default="gpt-oss-120b",
+        alias="CEREBRAS_GPT_OSS_120B_MODEL"
+    )
+    cerebras_qwen_3_8_27b_model: str = Field(
+        default="qwen-3.8-27b",
+        alias="CEREBRAS_QWEN_3_8_27B_MODEL"
+    )
     cerebras_llama_3_1_8b_model: str = Field(
-        default="llama-3.1-8b",
+        default="llama3.1-8b",
         alias="CEREBRAS_LLAMA_3_1_8B_MODEL"
     )
     embedding_batch_size: int = Field(default=96, alias="EMBEDDING_BATCH_SIZE")
@@ -116,6 +165,7 @@ class Settings(BaseSettings):
     query_rewrite_enabled: bool = Field(default=False, alias="QUERY_REWRITE_ENABLED")
     retrieval_hnsw_ef_search: int = Field(default=40, alias="RETRIEVAL_HNSW_EF_SEARCH")
     answer_max_tokens: int = Field(default=1024, alias="ANSWER_MAX_TOKENS")
+    agent_max_message_chars: int = Field(default=700, alias="AGENT_MAX_MESSAGE_CHARS")
 
     # API Configuration
     api_host: str = Field(default="127.0.0.1", alias="API_HOST")
@@ -347,6 +397,14 @@ class Settings(BaseSettings):
     telegram_reply_generation_claim_timeout_seconds: int = Field(
         default=600,
         alias="TELEGRAM_REPLY_GENERATION_CLAIM_TIMEOUT_SECONDS",
+    )
+    whatsapp_bridge_url: str = Field(
+        default="http://127.0.0.1:3002",
+        alias="WHATSAPP_BRIDGE_URL",
+    )
+    whatsapp_webhook_secret: str = Field(
+        default="",
+        alias="WHATSAPP_WEBHOOK_SECRET",
     )
     whatsapp_outbox_poll_interval_seconds: int = Field(
         default=15,

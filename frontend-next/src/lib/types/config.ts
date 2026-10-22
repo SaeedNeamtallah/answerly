@@ -27,6 +27,8 @@ export interface ProviderConfigResponse {
   openrouter_api_key?: string;
   groq_api_key?: string;
   cerebras_api_key?: string;
+  agent_max_message_chars?: number;
+  default_system_prompt?: string;
 }
 
 export interface ProviderConfigUpdatePayload {
@@ -51,5 +53,7 @@ export interface ProviderConfigUpdatePayload {
   openrouter_api_key?: string;
   groq_api_key?: string;
   cerebras_api_key?: string;
+  agent_max_message_chars?: number;
+  default_system_prompt?: string;
 }
 

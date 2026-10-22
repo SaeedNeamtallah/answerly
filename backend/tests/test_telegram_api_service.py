@@ -103,6 +103,54 @@ class TelegramAPIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("unreachable", str(ctx.exception))
 
 
+    async def test_send_message_with_parse_mode_html(self):
+        calls = []
+        with patch("backend.services.telegram_api_service.httpx.AsyncClient", lambda *a, **k: FakeAsyncClient(calls=calls)):
+            service = TelegramAPIService()
+            await service.send_message("123:secret", "456", "<b>Hello</b>", parse_mode="HTML")
+
+        self.assertIn("/sendMessage", calls[0][0])
+        self.assertEqual(calls[0][1]["chat_id"], "456")
+        self.assertEqual(calls[0][1]["text"], "<b>Hello</b>")
+        self.assertEqual(calls[0][1]["parse_mode"], "HTML")
+
+    async def test_send_message_falls_back_to_plain_text_on_parse_error(self):
+        calls = []
+        attempt = 0
+
+        class FailingFirstClient:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+            async def post(self, url, json=None):
+                nonlocal attempt
+                attempt += 1
+                calls.append((url, json))
+                if attempt == 1:
+                    return FakeResponse(status_code=400, payload={"ok": False, "description": "Bad Request: can't parse entities"})
+                return FakeResponse(status_code=200, payload={"ok": True, "result": {"message_id": 999}})
+
+        with patch("backend.services.telegram_api_service.httpx.AsyncClient", lambda *a, **k: FailingFirstClient()):
+            service = TelegramAPIService()
+            result = await service.send_message("123:secret", "456", "*bold* text", parse_mode="HTML")
+
+        self.assertEqual(len(calls), 2)
+        # First call has parse_mode="HTML"
+        self.assertEqual(calls[0][1]["parse_mode"], "HTML")
+        # Second fallback call has no parse_mode and plain text
+        self.assertNotIn("parse_mode", calls[1][1])
+        self.assertEqual(calls[1][1]["text"], "bold text")
+        self.assertEqual(result.get("message_id"), 999)
+
+
+    async def test_send_message_blocks_negative_chat_id(self):
+        service = TelegramAPIService()
+        with self.assertRaises(TelegramAPIError) as ctx:
+            await service.send_message("123:secret", "-100123456789", "hello group")
+        self.assertIn("groups is disabled", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
 

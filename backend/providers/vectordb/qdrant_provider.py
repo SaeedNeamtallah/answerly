@@ -2,7 +2,7 @@
 Qdrant Provider Implementation.
 Uses Qdrant standalone vector database.
 """
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Union
 from backend.providers.vectordb.interface import VectorDBInterface
 from backend.config import settings
 import logging
@@ -283,15 +283,19 @@ class QdrantProvider(VectorDBInterface):
 
     async def delete_vectors(
         self,
-        collection_name: str,
+        collection_name: Union[str, Dict[str, Any]] = "",
         *,
-        filter_dict: Dict[str, Any],
+        filter_dict: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> bool:
         """
         Delete Qdrant points matching the provided payload filter.
         """
         try:
+            if isinstance(collection_name, dict) and filter_dict is None:
+                filter_dict = collection_name
+                collection_name = f"project_{filter_dict.get('project_id', '')}"
+
             if not filter_dict:
                 raise ValueError("filter_dict is required when deleting vectors")
 

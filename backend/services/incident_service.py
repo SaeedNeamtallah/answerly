@@ -1,4 +1,8 @@
-"""Incident automation service for converting security detections into incidents."""
+"""Incident automation service for converting security detections into incidents.
+
+For interactive operator CRUD, investigation status updates, assignments, and account mitigations,
+see backend.services.incident_management_service.IncidentManagementService.
+"""
 from __future__ import annotations
 
 import asyncio

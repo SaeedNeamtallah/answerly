@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from backend.celery_app import celery_app
 from backend.config import settings
 from backend.database.models import BotIntegration, ConversationMessage, TelegramCustomer
+from backend.services.channel_formatter import format_for_telegram_html
 from backend.services.telegram_api_service import TelegramAPIError, TelegramAPIService
 from backend.services.token_crypto_service import TokenCryptoService
 
@@ -86,8 +87,31 @@ async def _deliver_pending_messages() -> dict[str, object]:
             result = await db.execute(stmt)
             messages = list(result.scalars().all())
 
+            if not messages:
+                return {
+                    "status": "success",
+                    "claimed": 0,
+                    "sent": 0,
+                    "failed": 0,
+                    "retried": 0,
+                    "recovered": 0,
+                }
+
+            # Immediate upfront batch lease:
+            # Mark all leased messages as "sending" and commit before processing.
+            # This ensures no concurrent worker can pick them up when subsequent per-message commits occur.
             for message in messages:
-                was_stale_claim = str(message.delivery_status or "") == "sending"
+                if str(message.delivery_status or "") == "sending":
+                    recovered_count += 1
+                message.delivery_status = "sending"
+                message.delivery_claimed_at = now
+                message.delivery_attempts = int(message.delivery_attempts or 0) + 1
+                message.delivery_next_attempt_at = None
+                claimed_count += 1
+
+            await db.commit()
+
+            for message in messages:
                 message_text = str(message.text or "").strip()
                 if not message_text:
                     message.delivery_status = "failed"
@@ -96,9 +120,6 @@ async def _deliver_pending_messages() -> dict[str, object]:
                     failed_count += 1
                     await db.commit()
                     continue
-
-                integration = None
-                customer = None
 
                 if message.bot_integration_id is None or message.telegram_customer_id is None:
                     message.delivery_status = "failed"
@@ -118,6 +139,15 @@ async def _deliver_pending_messages() -> dict[str, object]:
                     await db.commit()
                     continue
 
+                if str(customer.chat_id or "").startswith("-"):
+                    logger.info("Skipping telegram outbox delivery to group chat_id=%s", customer.chat_id)
+                    message.delivery_status = "failed"
+                    message.delivery_claimed_at = None
+                    message.delivery_next_attempt_at = None
+                    failed_count += 1
+                    await db.commit()
+                    continue
+
                 try:
                     token = crypto_service.decrypt_token(integration.token_encrypted)
                 except Exception:
@@ -128,18 +158,9 @@ async def _deliver_pending_messages() -> dict[str, object]:
                     await db.commit()
                     continue
 
-                # Claim before external call to reduce duplicate sends across workers.
-                message.delivery_status = "sending"
-                message.delivery_claimed_at = datetime.now(timezone.utc)
-                message.delivery_next_attempt_at = None
-                message.delivery_attempts = int(message.delivery_attempts or 0) + 1
-                claimed_count += 1
-                if was_stale_claim:
-                    recovered_count += 1
-                await db.commit()
-
                 try:
-                    result_payload = await telegram_api.send_message(token, customer.chat_id, message_text)
+                    formatted_text = format_for_telegram_html(message_text)
+                    result_payload = await telegram_api.send_message(token, customer.chat_id, formatted_text, parse_mode="HTML")
                 except TelegramAPIError as exc:
                     logger.warning("Telegram outbox delivery failed: %s", str(exc))
                     if message.delivery_attempts >= max_attempts:
@@ -178,6 +199,8 @@ async def _deliver_pending_messages() -> dict[str, object]:
                 message.delivery_status = "sent"
                 message.delivery_claimed_at = None
                 message.delivery_next_attempt_at = None
+                if hasattr(message, "delivered_at"):
+                    setattr(message, "delivered_at", datetime.now(timezone.utc))
                 telegram_message_id = result_payload.get("message_id") if isinstance(result_payload, dict) else None
                 message.telegram_message_id = str(telegram_message_id) if telegram_message_id is not None else None
                 sent_count += 1
@@ -193,6 +216,7 @@ async def _deliver_pending_messages() -> dict[str, object]:
         }
     finally:
         try:
-            await db_engine.dispose()
+            if db_engine is not None and hasattr(db_engine, "dispose") and callable(db_engine.dispose):
+                await db_engine.dispose()
         except Exception as exc:
             logger.error("Error disposing telegram outbox DB engine: %s", str(exc))

@@ -140,6 +140,11 @@ async def _save_failure_reply(
     )
     db.add(customer_message)
     await db.commit()
+    try:
+        from backend.tasks.telegram_outbox import deliver_pending_messages
+        deliver_pending_messages.delay()
+    except Exception as exc:
+        logger.warning("Could not trigger immediate Telegram outbox delivery: %s", exc)
 
 
 async def _generate_bot_reply(customer_message_id: int) -> dict[str, object]:
@@ -178,6 +183,17 @@ async def _generate_bot_reply(customer_message_id: int) -> dict[str, object]:
                 db.add(customer_message)
                 await db.commit()
                 return {"status": "failed", "reason": "missing_context", "customer_message_id": int(customer_message_id)}
+
+            if str(getattr(customer, "chat_id", "") or "").startswith("-"):
+                _mark_generation_status(
+                    customer_message,
+                    "done",
+                    reply_generation_finished_at=_now().isoformat(),
+                    reply_generation_error="group_messages_disabled",
+                )
+                db.add(customer_message)
+                await db.commit()
+                return {"status": "skipped", "reason": "group_messages_disabled", "customer_message_id": int(customer_message_id)}
 
             query_service = CustomerBotQueryService()
             conversation_service = ConversationService()
@@ -226,6 +242,13 @@ async def _generate_bot_reply(customer_message_id: int) -> dict[str, object]:
                 db.add(integration)
                 db.add(customer_message)
                 await db.commit()
+
+                try:
+                    from backend.tasks.telegram_outbox import deliver_pending_messages
+                    deliver_pending_messages.delay()
+                except Exception as exc:
+                    logger.warning("Could not trigger immediate Telegram outbox delivery: %s", exc)
+
                 return {"status": "success", "customer_message_id": int(customer_message.id)}
             except QueryInfrastructureError:
                 TELEGRAM_WEBHOOK_FAILURES_TOTAL.labels(reason="query_infrastructure").inc()

@@ -7,6 +7,7 @@ from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database.models import Project, Asset, Chunk
 from backend.services.file_service import FileService
+from backend.providers.vectordb.factory import VectorDBProviderFactory
 from datetime import datetime
 from fastapi import Depends
 import logging
@@ -209,6 +210,17 @@ class ProjectController:
             project = await self.get_project(db, project_id, owner_id)
             if not project:
                 return False
+
+            # Clean up vector database collection/vectors (e.g. Qdrant or PGVector)
+            try:
+                vector_provider = VectorDBProviderFactory.create_provider()
+                await vector_provider.delete_collection(f"project_{project_id}", project_id=project_id)
+            except Exception as vec_err:
+                logger.warning(
+                    "Error deleting vector collection for project_id=%s: %s",
+                    project_id,
+                    str(vec_err),
+                )
 
             # Delete files from storage
             await self.file_service.delete_project_files(project_id)

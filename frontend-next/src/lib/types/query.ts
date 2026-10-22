@@ -3,6 +3,7 @@ export interface QueryRequestPayload {
   top_k?: number;
   language?: "ar" | "en";
   asset_id?: number;
+  llm_provider?: string;
 }
 
 export interface QuerySource {
@@ -16,4 +17,5 @@ export interface QueryResponse {
   answer: string;
   sources?: QuerySource[];
   context_used?: number;
+  model_used?: string;
 }

@@ -23,6 +23,7 @@ export function MessageBubble({ message }: { message: ConversationMessage }) {
               ? "rounded-bl-none border border-slate-200 bg-white text-slate-700" 
               : "rounded-br-none bg-indigo-600 text-white"
           )}
+          dir="auto"
         >
           {isCustomer ? (
             <p className="whitespace-pre-wrap">{message.text}</p>

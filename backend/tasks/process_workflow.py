@@ -10,7 +10,7 @@ from backend.tasks.file_processing import process_document_task
 from backend.tasks.data_indexing import index_project_task
 from backend.utils.idempotency_manager import IdempotencyManager
 from backend.config import settings
-from backend.database.connection import async_session_maker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 logger = logging.getLogger(__name__)
 
@@ -79,10 +79,25 @@ async def _process_and_index_workflow(
     )
 
     idempotency_manager = IdempotencyManager()
+    db_engine = create_async_engine(
+        settings.database_url,
+        echo=False,
+        pool_size=2,
+        max_overflow=1,
+        pool_pre_ping=True,
+        pool_recycle=300,
+    )
+    session_maker = async_sessionmaker(
+        db_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autocommit=False,
+        autoflush=False,
+    )
     task_record = None
 
     try:
-        async with async_session_maker() as db:
+        async with session_maker() as db:
             task_args = {
                 "asset_id": asset_id,
                 "project_id": project_id,
@@ -186,7 +201,7 @@ async def _process_and_index_workflow(
             ],
         }
 
-        async with async_session_maker() as db:
+        async with session_maker() as db:
             if owner_id is not None:
                 if process_result is not None:
                     await idempotency_manager.upsert_task_record(
@@ -227,7 +242,7 @@ async def _process_and_index_workflow(
 
         if task_record is not None:
             try:
-                async with async_session_maker() as db:
+                async with session_maker() as db:
                     await idempotency_manager.update_task_status(
                         db=db,
                         execution_id=task_record.execution_id,
@@ -238,3 +253,9 @@ async def _process_and_index_workflow(
                 logger.error(f"Failed to update idempotency task status: {str(update_error)}")
 
         raise
+    finally:
+        try:
+            if db_engine is not None and hasattr(db_engine, "dispose") and callable(db_engine.dispose):
+                await db_engine.dispose()
+        except Exception as exc:
+            logger.error("Error disposing workflow DB engine: %s", str(exc))

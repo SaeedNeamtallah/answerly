@@ -47,9 +47,13 @@ class WhatsAppWebhookService:
         if not text:
             return {"ok": True, "ignored": True, "reason": "non_text_message"}
 
-        remote_jid = update.get("remoteJid")
+        remote_jid = str(update.get("remoteJid") or "").strip()
         if not remote_jid:
             return {"ok": True, "ignored": True, "reason": "missing_remote_jid"}
+
+        # Block WhatsApp groups, broadcast channels, and newsletters
+        if remote_jid.endswith("@g.us") or "@broadcast" in remote_jid or remote_jid.endswith("@newsletter"):
+            return {"ok": True, "ignored": True, "reason": "group_messages_disabled"}
 
         phone_number = str(remote_jid)
         push_name = update.get("pushName")

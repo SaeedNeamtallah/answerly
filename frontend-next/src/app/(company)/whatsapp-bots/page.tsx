@@ -8,6 +8,7 @@ import {
   createWhatsAppIntegration,
   getWhatsAppIntegrations,
 } from "@/lib/api/whatsappIntegrations";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
 
 import { WhatsAppBotFormDrawer, type BotFormValues } from "@/components/whatsapp-bots/WhatsAppBotFormDrawer";
@@ -43,6 +44,9 @@ export default function WhatsAppBotsPage() {
     onSuccess: () => {
       toast.success("WhatsApp integration created");
       queryClient.invalidateQueries({ queryKey: ["whatsappIntegrations"] });
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to create WhatsApp bot"));
     },
   });
 

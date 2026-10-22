@@ -278,7 +278,7 @@ if (-not $SkipBuild) {
 
   Write-Host "Building frontend image $webImage..."
   docker build `
-    -f frontend-next/Dockerfile `
+    -f docker/frontend.Dockerfile `
     --build-arg "NEXT_PUBLIC_API_BASE_URL=$finalPublicApiBaseUrl" `
     --build-arg "NEXT_PUBLIC_GOOGLE_CLIENT_ID=$([Environment]::GetEnvironmentVariable('GOOGLE_CLIENT_ID'))" `
     -t $webImage frontend-next

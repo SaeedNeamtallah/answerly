@@ -1,4 +1,4 @@
-"""Customer-safe Telegram answer generation over the existing RAG stack."""
+"""Customer-safe Telegram and WhatsApp answer generation over the existing RAG stack."""
 from __future__ import annotations
 
 from typing import Any
@@ -56,9 +56,17 @@ class CustomerBotQueryService:
             if source_names:
                 customer_answer = f"{customer_answer}\n\nSources: {', '.join(source_names[:5])}"
 
+        # Enforce agent maximum message length limit (default 700 characters)
+        max_agent_chars = int(get_runtime_value("agent_max_message_chars", settings.agent_max_message_chars or 700))
+        if len(customer_answer) > max_agent_chars:
+            truncated = customer_answer[:max_agent_chars]
+            last_space = truncated.rfind(" ")
+            if last_space > max_agent_chars - 50:
+                truncated = truncated[:last_space]
+            customer_answer = truncated.rstrip() + "..."
+
         return {
             "customer_answer": customer_answer,
             "internal_sources": sources,
             "context_used": int(result.get("context_used") or 0),
         }
-

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import logging
+from hmac import compare_digest
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.config import settings
 from backend.database import get_db
 from backend.services.whatsapp_integration_service import (
     WhatsAppIntegrationError,
@@ -23,6 +25,17 @@ router = APIRouter(prefix="/whatsapp", tags=["WhatsApp Webhook"])
 
 def get_whatsapp_webhook_service() -> WhatsAppWebhookService:
     return WhatsAppWebhookService()
+def _verify_bridge_secret(request: Request | None) -> None:
+    expected_secret = (getattr(settings, "whatsapp_webhook_secret", None) or "").strip()
+    if not expected_secret:
+        # Allow bypass in local dev if no secret is configured
+        return
+    if request is None:
+        raise HTTPException(status_code=401, detail="Missing WhatsApp bridge secret")
+    provided_secret = (request.headers.get("x-whatsapp-bridge-secret") or "").strip()
+    if not provided_secret or not compare_digest(provided_secret, expected_secret):
+        raise HTTPException(status_code=401, detail="Invalid WhatsApp bridge secret")
+
 
 class WhatsAppStatusUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -34,8 +47,10 @@ class WhatsAppStatusUpdate(BaseModel):
 async def whatsapp_status_update(
     session_id: str,
     payload: WhatsAppStatusUpdate,
+    request: Request = None,
     db: AsyncSession = Depends(get_db),
 ):
+    _verify_bridge_secret(request)
     integration_service = WhatsAppIntegrationService()
     try:
         integration = await integration_service.update_status_by_session_id(
@@ -59,6 +74,7 @@ async def whatsapp_webhook(
     db: AsyncSession = Depends(get_db),
     service: WhatsAppWebhookService = Depends(get_whatsapp_webhook_service),
 ):
+    _verify_bridge_secret(request)
     try:
         payload: dict[str, Any] = await request.json()
     except Exception as exc:

@@ -228,6 +228,10 @@ class TelegramWebhookService:
         if chat_id is None:
             return {"ok": True, "ignored": True, "reason": "missing_chat"}
 
+        chat_type = str(chat.get("type") or "").strip().lower()
+        if chat_type in {"group", "supergroup", "channel"} or str(chat_id).startswith("-"):
+            return {"ok": True, "ignored": True, "reason": "group_messages_disabled"}
+
         customer = await self.conversation_service.get_or_create_customer(
             db,
             integration=integration,

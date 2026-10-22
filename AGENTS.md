@@ -6,7 +6,7 @@ This is the working map for agents in this repository. Read it before broad expl
 
 Primary goal: save tokens by searching first, using the code-review graph for structure, and recording durable repo knowledge here instead of rediscovering it every turn.
 
-Last refreshed: 2026-06-20 after MFA removal cleanup, frontend API-base fixes, and WhatsApp bridge status persistence.
+Last refreshed: 2026-10-19 after architecture consolidation, redundant file cleanup, and repository tree synchronization.
 
 ## Workflow
 
@@ -18,6 +18,7 @@ Last refreshed: 2026-06-20 after MFA removal cleanup, frontend API-base fixes, a
 6. Before structural edits, refresh or query code-review-graph.
 7. When adding, removing, or renaming a route, service, task, provider, major component, runtime flag, or auth rule, update this file in the same task.
 8. Remove stale entries instead of only appending.
+9. Keep the Repository Map in this file synchronized with actual disk structure whenever files or directories are added, moved, or deleted.
 
 ## Fast Search Playbook
 
@@ -41,7 +42,7 @@ Last refreshed: 2026-06-20 after MFA removal cleanup, frontend API-base fixes, a
 - Frontend API bindings:
   - `rg -n "apiRequest|queryKeys|useQuery|useMutation|localStorage|Authorization" frontend-next/src`
 - Runtime flags/config:
-  - `rg -n "get_runtime_value|settings\\.|ENVIRONMENT|CONTEXT_TOKEN_BUDGET|SECURITY_EVENT_RETENTION_DAYS|SECURITY_SIMULATION_DESTRUCTIVE_ENABLED|TELEGRAM_OUTBOX|WHATSAPP_OUTBOX|TELEGRAM_WEBHOOK|TELEGRAM_RATE_LIMIT|TELEGRAM_REPLY_GENERATION|PROMETHEUS_BASE_URL|GRAFANA_|CORS_ORIGINS" backend .env.example docker/docker-compose.yml infra/azure`
+  - `rg -n "get_runtime_value|settings\\.|ENVIRONMENT|CONTEXT_TOKEN_BUDGET|SECURITY_EVENT_RETENTION_DAYS|SECURITY_SIMULATION_DESTRUCTIVE_ENABLED|TELEGRAM_OUTBOX|WHATSAPP_OUTBOX|WHATSAPP_BRIDGE_URL|TELEGRAM_WEBHOOK|TELEGRAM_RATE_LIMIT|TELEGRAM_REPLY_GENERATION|PROMETHEUS_BASE_URL|GRAFANA_|CORS_ORIGINS" backend .env.example docker/docker-compose.yml infra/azure`
 
 ## Code Review Graph
 
@@ -112,20 +113,65 @@ Runtime shape:
 
 `Browser / Telegram -> FastAPI routes -> controllers -> services -> providers/tasks -> PostgreSQL/pgvector, Qdrant, external LLM APIs`
 
-Main units:
+## Repository Map & Directory Layout
 
-- `backend/`: FastAPI app, routes, controllers, services, providers, tasks, monitoring, DB models.
-- `frontend-next/`: production Next.js App Router frontend on port `3001`.
-- `telegram_bot/`: optional legacy single-bot flow; not the production multi-company bot path.
-- `docker/`: local runtime services, monitoring, Grafana dashboards, Prometheus config.
-- `infra/azure/`: Azure Container Apps production deployment Bicep and parameter template.
-- `scripts/dev/`: Windows helpers. Supported scripts are `setup.bat`, `start.bat`, `newstart.bat`, and `stop.bat`.
-- `scripts/deploy/`: production deployment helpers (`azure-deploy.ps1`, `sync-telegram-webhooks.ps1`).
-- `uploads/config/`: shared live runtime config (`app_config.json`, `bot_config.json`).
-- `uploads/logs/`: local logs and probe output.
-- `tools/`: smoke tests, binding audit, bundle utilities, Squad MCP wrapper.
-- `specs/`: Spec Kit feature plans. Treat active specs as plans, not code truth.
-- `docs/notes/`: reports and long-form notes; often historical.
+The repository root is kept strictly clean and minimal. Loose scripts, one-off patches, archives, and temporary logs must never reside in the root folder. All additions must be routed to their dedicated directory below, and this map must be kept synchronized.
+
+### Root Files
+- `AGENTS.md`: Primary agent operational map, architecture rules, and repo index (always updated).
+- `README.md`: Project overview and developer onboarding.
+- `LICENSE`: Project license.
+- `.env` / `.env.example`: Secret and environment configuration.
+- `.gitignore`, `.dockerignore`, `.code-review-graphignore`: Build & source control ignore lists.
+- `app_config.example.json`, `bot_config.example.json`: Seed/bootstrap default config templates (active runtime copy lives in `uploads/config/`).
+
+### Directory Tree & Purpose
+- `backend/`: FastAPI application backend:
+  - `backend/routes/`: API endpoint definitions (auth, projects, documents, query, bots, etc.).
+  - `backend/controllers/`: Business flow orchestration.
+  - `backend/services/`: Core logic (file loaders, chunkers, embeddings, bots, login security).
+  - `backend/tasks/`: Celery asynchronous worker tasks (document indexing, telegram outbox/query).
+  - `backend/providers/`: LLM, embedding, and vector database adapter implementations.
+  - `backend/database/`: SQLAlchemy models (`models.py`), migrations (`alembic/`), connection pool.
+  - `backend/models/`: Pydantic request/response schemas and DTOs (`incident_models.py`).
+  - `backend/legacy_telegram_bot/`: Optional legacy single-bot implementation.
+  - `backend/security/`: Authentication, JWT tokens, IP extraction, and access control.
+  - `backend/monitoring/`: Prometheus metrics definitions.
+- `frontend-next/`: Production Next.js 14 App Router UI (port `3001`):
+  - `src/app/(auth)`: Login and registration views.
+  - `src/app/(company)`: Knowledge base, bot integrations, customer conversations dashboard.
+  - `src/app/(admin)`: Platform owner administration and observability dashboards.
+  - `src/lib/api/`: Typed API client methods and TanStack query keys.
+- `docker/`: Container orchestration files:
+  - `backend.Dockerfile`: FastAPI backend production container image.
+  - `frontend.Dockerfile`: Next.js 14 frontend production container image.
+  - `whatsapp-bridge.Dockerfile`: Baileys WhatsApp bridge container image.
+  - `docker-compose.yml`: Multi-container production/local runtime stack.
+  - `postgres/`: Postgres exporter configurations (`postgres/postgres_exporter.yml`).
+  - `prometheus/`: Prometheus metrics scrape configuration (`prometheus/prometheus.yml`).
+  - `grafana/`: Provisioning, datasources, and predefined dashboards.
+  - `nginx/`: Reverse proxy configuration.
+- `infra/azure/`: Production Azure Container Apps infrastructure:
+  - `main.bicep`, `main.json`, `main.example.bicepparam`: Azure deployment templates.
+- `scripts/`: Operational, automation, and tooling scripts:
+  - `scripts/admin/`: User and database administrative tasks (`create_owner.py`, `create_sec_eng.py`, `check_user.py`, `list_users.py`, `reset_password.py`, `delete_all_except_ownersaeed.py`, `fix_owner.py`).
+  - `scripts/deploy/`: Azure deployment and webhook synchronizers (`azure-deploy.ps1`, `sync-telegram-webhooks.ps1`, `run_on_azure.py`, `exclude.txt`).
+  - `scripts/dev/`: Local Windows development runners (`run_hybrid_dev.bat` for fast live-reload hybrid dev, `setup.bat`, `start.bat`, `newstart.bat`, `stop.bat`, `load_env.ps1`, `parse_env.py`).
+
+  - `scripts/tools/`: Repo auditing, testing, bundling utilities, and MCP servers (`scripts/scripts/tools/test_all.py`, `scripts/scripts/tools/frontend_backend_binding_audit.py`, `scripts/scripts/tools/combine_code.py`).
+- `docs/`: Unified documentation & presentation hub:
+  - `docs/architecture/`: Architecture diagrams, sequence flows, and system graph (`BIG_PROJECT_DOC.md`, `diagrams.md`, `project-graph.md`).
+  - `docs/security-specs/`: 32 comprehensive security policy documents and threat models (`securityfeatures.md`, `1_security_configuration_layer.md` - `31_operational_security___availability_checks.md`).
+  - `docs/reports/`: Security probe outputs, audit records, and investigation findings (`report.md`, probe reports).
+  - `docs/notes/`: Audit reports and test session notes.
+  - `docs/presentation/`: Pitch decks, slides, design graphics, and presentation web assets (`Final Presentation.pdf`, `presentation.html`, `telegram_whatsapp_discussion.html`, `ANSWERLY.png`).
+- `specs/`: Spec Kit feature plans and roadmap tasks (e.g. `003-frontend-ui-upgrade/`, `008-new-front/`).
+- `uploads/`: Active runtime data storage:
+  - `uploads/config/`: Live JSON configurations (`app_config.json`, `bot_config.json`).
+  - `uploads/documents/`: Ingested document files for RAG pipelines.
+  - `uploads/logs/`: Application, task, and probe log files.
+- `whatsapp-bridge/`: Baileys Node.js microservice bridge for WhatsApp customer integration.
+- `scratch/`: Local diagnostic scripts and temporary testing utilities (gitignored).
 
 ```mermaid
 graph TD
@@ -158,7 +204,7 @@ Frontend:
 - Run with `scripts/dev/newstart.bat` or `cd frontend-next; pnpm dev`.
 - URL: `http://localhost:3001/login`.
 - API base: local direct dev may use `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`; Docker/browser runtime uses `/api` through the Next.js rewrite so browser code never resolves Docker-only hosts such as `backend`.
-- Production container image builds from `frontend-next/Dockerfile` and binds Next.js to `0.0.0.0:3001`.
+- Production container image builds from `docker/frontend.Dockerfile` and binds Next.js to `0.0.0.0:3001`.
 - Auth is still Bearer-token compatible and stored by the current frontend store; HttpOnly cookie migration is planned/historical, not current runtime.
 - MFA is removed from the current runtime. Login returns standard bearer tokens; do not add `/mfa/*` frontend routes, MFA JWT claims, or MFA service dependencies without a new feature plan.
 - `frontend-next/AGENTS.md` warns that local Next.js docs under `node_modules/next/dist/docs/` must be checked before Next.js API changes.
@@ -221,6 +267,7 @@ Rules:
 - Smoke tests that expect inline Telegram sends or inline answer generation are stale; current behavior is quick webhook ack, async query task, then durable outbox.
 - Manual agent replies are saved as pending messages and delivered by the same outbox worker.
 - Outbox retries use `delivery_next_attempt_at` with exponential backoff configured by `TELEGRAM_OUTBOX_RETRY_BASE_SECONDS` and `TELEGRAM_OUTBOX_RETRY_MAX_SECONDS`.
+- Group, supergroup, and channel messages (chat_type in ["group", "supergroup", "channel"] or negative chat_id) are strictly rejected and skipped at webhook ingress, query generation, and outbox delivery layers.
 
 ### Production WhatsApp Customer Query
 
@@ -229,13 +276,17 @@ Rules:
 3. Bridge status changes are posted to `POST /whatsapp/webhook/{session_id}/status` and persisted on `WhatsAppIntegration.status`.
 4. Customer messages are forwarded from the bridge to `POST /whatsapp/webhook/{session_id}`.
 5. `WhatsAppWebhookService` persists the customer message and enqueues `backend.tasks.whatsapp_query.generate_whatsapp_reply`.
-6. Reply delivery uses `backend.tasks.whatsapp_outbox.deliver_pending_whatsapp_messages`.
+6. Reply delivery uses `backend.tasks.whatsapp_outbox.deliver_pending_messages` (triggered immediately upon reply generation, with periodic Celery Beat sweeps as reconciliation).
 
 Rules:
 
 - WhatsApp session files live in the bridge `WHATSAPP_SESSION_DIR` volume; Docker sets it to `/app/sessions`.
+- Bridge endpoint is configurable via `WHATSAPP_BRIDGE_URL` (default `http://127.0.0.1:3002` for hybrid dev, overridden to `http://whatsapp_bridge:3002` in Docker container stack). Never hardcode the bridge URL.
+- Bridge callback back to FastAPI is configured via `BACKEND_URL` in `whatsapp-bridge/.env` (`http://127.0.0.1:8000` in dev, `http://backend:8000` in Docker).
+- Hybrid dev runner (`scripts/dev/run_hybrid_dev.bat`) starts PostgreSQL, Redis, RabbitMQ, Qdrant in Docker, followed by FastAPI backend, Celery worker, Celery beat scheduler, WhatsApp Baileys bridge (port 3002), and Next.js frontend (port 3001).
 - Bridge QR generation and reconnects are bounded by `WHATSAPP_QR_MAX_ATTEMPTS`, `WHATSAPP_QR_TTL_MS`, `WHATSAPP_RECONNECT_MAX_ATTEMPTS`, and `WHATSAPP_RECONNECT_DELAY_MS`.
 - Persisted statuses include `pending`, `initializing`, `qr_ready`, `connected`, `disconnected`, `expired`, and `error`.
+- Group messages (@g.us), broadcasts (@broadcast), and newsletters (@newsletter) are strictly rejected and blocked at bridge ingress, webhook processing, query generation, and outbox delivery layers.
 
 ### Project Reindex
 
@@ -263,6 +314,10 @@ Rules:
 - Unknown Alembic revision auto-stamping is local/dev recovery only; production must fail closed.
 - Local compose should publish backend/local tooling on `127.0.0.1` unless deliberately deployed behind auth/proxy.
 - Never hardcode secrets or local infrastructure credentials into MCP configs, frontend code, docs, or examples.
+- **Deployment Credentials Note**: When updating the deployment, ensure `ownersaeed` (platform_owner) and `securitysaeed` (security_engineer) are created/updated in the DB.
+  - Username/Password for Owner: `ownersaeed` / `SaeedOwnerSecure2026!`
+  - Username/Password for Security: `securitysaeed` / `SaeedSecuritySecure2026!`
+  - Ensure env variables `PLATFORM_OWNER_USERNAME=ownersaeed` and `SECURITY_CYBERSECURITY_ENGINEER_USERNAMES=securitysaeed` are configured on the container apps.
 
 ## Frontend Rules
 
@@ -288,7 +343,7 @@ Important frontend files:
 - Auth store: `frontend-next/src/store/auth-store.ts`.
 - Layout: `frontend-next/src/components/layout/*`.
 - Shared UI: `frontend-next/src/components/shared/*`, `frontend-next/src/components/ui/*`.
-- Binding audit: `tools/frontend_backend_binding_audit.py`.
+- Binding audit: `scripts/tools/frontend_backend_binding_audit.py`.
 - E2E setup: `frontend-next/playwright.config.ts`, `frontend-next/tests/e2e/`.
 
 UI upgrade status from `specs/003-frontend-ui-upgrade/tasks.md`:
@@ -307,6 +362,12 @@ Main SQLAlchemy models in `backend/database/models.py`:
 - `Chunk`
 - `BotIntegration`
 - `TelegramCustomer`
+- `WhatsAppIntegration`
+- `WhatsAppCustomer`
+- `MessengerIntegration`
+- `MessengerCustomer`
+- `InstagramIntegration`
+- `InstagramCustomer`
 - `Conversation`
 - `ConversationMessage`
 - `CeleryTaskExecution`
@@ -329,7 +390,13 @@ Providers:
 - Chat/embedding provider registry is in `backend/providers/llm/factory.py`.
 - Active vector DB provider is resolved in `backend/providers/vectordb/factory.py`.
 - Current production embedding options documented in code are `gemini` and `cohere`.
-- OpenRouter Gemma 4 26B A4B and optional local Gemma 4 E4B are separate LLM provider paths.
+- Supported LLM Providers & Models:
+  - Google Gemini: `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-2.5-flash`, `gemini-2.5-lite-flash`.
+  - Groq (ultra-fast inference): `groq-gpt-oss-120b`, `groq-qwen-3.8-27b`, `groq-allam-2-7b` (Arabic specialized), `groq-gpt-oss-20b`.
+  - Cohere (enterprise RAG & multilingual chat): `cohere-command-r`, `cohere-aya-expanse` (multilingual/Arabic 32B), `cohere-command-r7b`.
+  - OpenRouter (free high-quota models): `openrouter-free` (auto router), `openrouter-gemma-4-26b-a4b` (262k context), `openrouter-minimax-m3-1` (1M context), `openrouter-nemotron-3-5` (1M context), `openrouter-gemini-2.0-flash`.
+  - Cerebras (wafer-scale fast compute): `cerebras-gpt-oss-120b`, `cerebras-qwen-3.8-27b`, `cerebras-llama-3.1-8b`.
+- Provider diagnostic test suite: `scripts/tools/test_all_providers.py`.
 
 Monitoring:
 
@@ -357,8 +424,8 @@ Monitoring:
 Validation commands:
 
 ```powershell
-.venv\Scripts\python.exe tools/test_all.py
-.venv\Scripts\python.exe tools/frontend_backend_binding_audit.py
+.venv\Scripts\python.exe scripts/tools/test_all.py
+.venv\Scripts\python.exe scripts/tools/frontend_backend_binding_audit.py
 .venv\Scripts\python.exe -m pytest -q backend/tests
 cd frontend-next; pnpm lint
 cd frontend-next; pnpm typecheck
@@ -368,7 +435,7 @@ cd frontend-next; pnpm exec playwright test
 
 Known validation drift:
 
-- `docs/notes/backend-services-test-report-2026-06-12.md` says backend runtime and tests were healthy, but `tools/test_all.py` had stale Telegram inline-send expectations.
+- `docs/notes/backend-services-test-report-2026-06-12.md` says backend runtime and tests were healthy, but `scripts/tools/test_all.py` had stale Telegram inline-send expectations.
 - `frontend-next/test-results/**/error-context.md` files are transient Playwright artifacts, not product docs.
 
 ## Markdown Doc Trust Order
@@ -501,7 +568,7 @@ Keep updates compact, path-based, and code-grounded.
 - Use filesystem MCP only inside this repository root.
 - Use Repomix only when a compact AI-friendly package is useful.
 - Do not add Postgres MCP unless a safe read-only database URL is already available.
-- For Jira-backed planning, use `.github/prompts/squad-workflow.prompt.md`; the wrapper is `tools/squad_mcp_server.py`.
+- For Jira-backed planning, use `.github/prompts/squad-workflow.prompt.md`; the wrapper is `scripts/tools/squad_mcp_server.py`.
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,

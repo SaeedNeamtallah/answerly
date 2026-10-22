@@ -14,6 +14,7 @@ import {
   Rocket,
   Settings2,
   Shield,
+  ShieldCheck,
   UserRound,
 } from "lucide-react";
 
@@ -42,6 +43,7 @@ export const companyNav: NavItem[] = [
 export const adminNav: NavItem[] = [
   { href: "/admin", label: "Admin Overview", icon: Shield },
   { href: "/admin/companies", label: "Companies", icon: Building2 },
+  { href: "/admin/roles", label: "Role Management", icon: ShieldCheck },
   { href: "/admin/conversations", label: "Global Conversations", icon: MessageSquareText },
   { href: "/admin/bots", label: "Bots", icon: Bot },
   { href: "/admin/errors", label: "Errors", icon: Shield },

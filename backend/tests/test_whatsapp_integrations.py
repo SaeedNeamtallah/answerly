@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
 
+import httpx
 from fastapi import HTTPException
 
 from backend.database.models import WhatsAppIntegration, Project, User
@@ -109,12 +110,10 @@ class WhatsAppIntegrationsTests(unittest.IsolatedAsyncioTestCase):
         db = _FakeDb(execute_result=integration)
         current_user = User(id=10)
 
-        with patch("backend.routes.whatsapp_integrations.WhatsAppIntegrationService") as mock_service:
-            mock_instance = AsyncMock()
-            mock_service.return_value = mock_instance
-            mock_instance.get_integration.return_value = integration
-            mock_instance.connect_bridge.side_effect = WhatsAppIntegrationError("Bridge offline")
+        mock_instance = AsyncMock()
+        mock_instance.get_integration.return_value = integration
 
+        with patch("httpx.AsyncClient.post", side_effect=httpx.ConnectError("Bridge offline")):
             with self.assertRaises(HTTPException) as exc:
                 await whatsapp_integrations.connect_whatsapp_session(
                     integration_id=1,
@@ -123,7 +122,7 @@ class WhatsAppIntegrationsTests(unittest.IsolatedAsyncioTestCase):
                     service=mock_instance,
                 )
             self.assertEqual(exc.exception.status_code, 500)
-            self.assertEqual(exc.exception.detail, "Failed to connect session on bridge")
+            self.assertIn("Failed to connect session on bridge", exc.exception.detail)
 
 if __name__ == "__main__":
     unittest.main()

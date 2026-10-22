@@ -20,19 +20,19 @@ class AppConfigNormalizationTests(unittest.TestCase):
             patch("backend.routes.app_config.load_runtime_config", return_value=runtime_config),
             patch("backend.routes.app_config.update_runtime_config") as update_mock,
             patch("backend.routes.app_config.LLMProviderFactory.get_available_providers", return_value=["gemini", "openrouter-free"]),
-            patch("backend.routes.app_config.LLMProviderFactory.get_available_embedding_providers", return_value=["gemini", "cohere"]),
+            patch("backend.routes.app_config.LLMProviderFactory.get_available_embedding_providers", return_value=["cohere"]),
             patch("backend.routes.app_config.VectorDBProviderFactory.get_available_providers", return_value=["pgvector", "qdrant"]),
         ):
             result = app_config_routes.normalize_provider_runtime_config()
 
         self.assertTrue(result["migrated"])
         self.assertEqual(result["llm_provider"], "gemini")
-        self.assertEqual(result["embedding_provider"], "gemini")
+        self.assertEqual(result["embedding_provider"], "cohere")
         self.assertEqual(result["vector_db_provider"], "pgvector")
         update_mock.assert_called_once_with(
             {
                 "llm_provider": "gemini",
-                "embedding_provider": "gemini",
+                "embedding_provider": "cohere",
                 "vector_db_provider": "pgvector",
             }
         )
@@ -48,7 +48,7 @@ class AppConfigNormalizationTests(unittest.TestCase):
             patch("backend.routes.app_config.load_runtime_config", return_value=runtime_config),
             patch("backend.routes.app_config.update_runtime_config") as update_mock,
             patch("backend.routes.app_config.LLMProviderFactory.get_available_providers", return_value=["gemini", "openrouter-free"]),
-            patch("backend.routes.app_config.LLMProviderFactory.get_available_embedding_providers", return_value=["gemini", "cohere"]),
+            patch("backend.routes.app_config.LLMProviderFactory.get_available_embedding_providers", return_value=["cohere"]),
             patch("backend.routes.app_config.VectorDBProviderFactory.get_available_providers", return_value=["pgvector", "qdrant"]),
         ):
             result = app_config_routes.normalize_provider_runtime_config()

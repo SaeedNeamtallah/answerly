@@ -72,7 +72,8 @@ class QueryController:
         top_k: int = 5,
         language: str = "ar",
         asset_id: Optional[int] = None,
-        custom_system_prompt: Optional[str] = None
+        custom_system_prompt: Optional[str] = None,
+        llm_provider: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Process query and generate answer.
@@ -85,6 +86,8 @@ class QueryController:
             top_k: Number of chunks to retrieve
             language: Response language ('ar' or 'en')
             asset_id: Optional specific document to search
+            custom_system_prompt: Optional custom instructions
+            llm_provider: Optional specific LLM model/provider name
             
         Returns:
             Dictionary with answer and metadata
@@ -149,7 +152,8 @@ class QueryController:
                         failed_docs=failed_docs,
                     ),
                     'sources': [],
-                    'context_used': 0
+                    'context_used': 0,
+                    'model_used': llm_provider,
                 }
             
             # Generate answer
@@ -158,10 +162,11 @@ class QueryController:
                 context_chunks=similar_chunks,
                 language=language,
                 include_sources=True,
-                custom_system_prompt=custom_system_prompt
+                custom_system_prompt=custom_system_prompt,
+                llm_provider=llm_provider,
             )
             
-            logger.info(f"Generated answer for query (used {result['context_used']} chunks)")
+            logger.info(f"Generated answer for query (used {result['context_used']} chunks, model={result.get('model_used')})")
             return result
             
         except Exception as e:

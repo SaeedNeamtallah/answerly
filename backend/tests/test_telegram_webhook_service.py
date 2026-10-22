@@ -150,6 +150,49 @@ class TelegramWebhookServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+    async def test_group_update_is_ignored_when_group_type(self):
+        service = TelegramWebhookService(
+            integration_service=object(),
+            conversation_service=object(),
+            query_service=object(),
+            crypto_service=object(),
+            telegram_api=object(),
+        )
+        integration = BotIntegration(id=1, owner_id=2, project_id=3, status="active")
+        result = await service._handle_update_for_integration(
+            db=FakeDB(),
+            integration=integration,
+            update={
+                "message": {
+                    "text": "hello group",
+                    "chat": {"id": -100123456, "type": "supergroup"},
+                }
+            },
+        )
+        self.assertEqual(result, {"ok": True, "ignored": True, "reason": "group_messages_disabled"})
+
+    async def test_group_update_is_ignored_when_negative_chat_id(self):
+        service = TelegramWebhookService(
+            integration_service=object(),
+            conversation_service=object(),
+            query_service=object(),
+            crypto_service=object(),
+            telegram_api=object(),
+        )
+        integration = BotIntegration(id=1, owner_id=2, project_id=3, status="active")
+        result = await service._handle_update_for_integration(
+            db=FakeDB(),
+            integration=integration,
+            update={
+                "message": {
+                    "text": "hello group",
+                    "chat": {"id": -987654},
+                }
+            },
+        )
+        self.assertEqual(result, {"ok": True, "ignored": True, "reason": "group_messages_disabled"})
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from backend.celery_app import celery_app
 from backend.config import settings
 from backend.database.models import WhatsAppIntegration, ConversationMessage, WhatsAppCustomer
+from backend.services.channel_formatter import format_for_whatsapp
 
 
 logger = logging.getLogger(__name__)
@@ -98,8 +99,31 @@ async def _deliver_pending_messages(test_db: AsyncSession | None = None) -> dict
             result = await db.execute(stmt)
             messages = list(result.scalars().all())
 
+            if not messages:
+                return {
+                    "status": "success",
+                    "claimed": 0,
+                    "sent": 0,
+                    "failed": 0,
+                    "retried": 0,
+                    "recovered": 0,
+                }
+
+            # Immediate upfront batch lease:
+            # Mark all leased messages as "sending" and commit before processing.
+            # This ensures no concurrent worker can pick them up when subsequent per-message commits occur.
             for message in messages:
-                was_stale_claim = str(message.delivery_status or "") == "sending"
+                if str(message.delivery_status or "") == "sending":
+                    recovered_count += 1
+                message.delivery_status = "sending"
+                message.delivery_claimed_at = now
+                message.delivery_attempts = int(message.delivery_attempts or 0) + 1
+                message.delivery_next_attempt_at = None
+                claimed_count += 1
+
+            await db.commit()
+
+            for message in messages:
                 message_text = str(message.text or "").strip()
                 if not message_text:
                     message.delivery_status = "failed"
@@ -108,9 +132,6 @@ async def _deliver_pending_messages(test_db: AsyncSession | None = None) -> dict
                     failed_count += 1
                     await db.commit()
                     continue
-
-                integration = None
-                customer = None
 
                 if message.whatsapp_integration_id is None or message.whatsapp_customer_id is None:
                     message.delivery_status = "failed"
@@ -130,23 +151,24 @@ async def _deliver_pending_messages(test_db: AsyncSession | None = None) -> dict
                     await db.commit()
                     continue
 
-                # Claim before external call to reduce duplicate sends across workers.
-                message.delivery_status = "sending"
-                message.delivery_claimed_at = datetime.now(timezone.utc)
-                message.delivery_next_attempt_at = None
-                message.delivery_attempts = int(message.delivery_attempts or 0) + 1
-                claimed_count += 1
-                if was_stale_claim:
-                    recovered_count += 1
-                await db.commit()
+                phone_number = str(customer.phone_number or "").strip()
+                if phone_number.endswith("@g.us") or "@broadcast" in phone_number or phone_number.endswith("@newsletter"):
+                    logger.info("Skipping whatsapp outbox delivery to group/broadcast jid=%s", phone_number)
+                    message.delivery_status = "failed"
+                    message.delivery_claimed_at = None
+                    message.delivery_next_attempt_at = None
+                    failed_count += 1
+                    await db.commit()
+                    continue
 
                 try:
+                    bridge_url = getattr(settings, "whatsapp_bridge_url", "http://127.0.0.1:3002").rstrip("/")
                     async with httpx.AsyncClient() as client:
                         response = await client.post(
-                            f"http://whatsapp_bridge:3002/api/sessions/{integration.session_id}/send",
+                            f"{bridge_url}/api/sessions/{integration.session_id}/send",
                             json={
                                 "jid": customer.phone_number if "@" in customer.phone_number else customer.phone_number + "@s.whatsapp.net",
-                                "text": message_text,
+                                "text": format_for_whatsapp(message_text),
                             },
                             timeout=15.0,
                         )
@@ -190,6 +212,8 @@ async def _deliver_pending_messages(test_db: AsyncSession | None = None) -> dict
                 message.delivery_status = "sent"
                 message.delivery_claimed_at = None
                 message.delivery_next_attempt_at = None
+                if hasattr(message, "delivered_at"):
+                    setattr(message, "delivered_at", datetime.now(timezone.utc))
                 whatsapp_message_id = result_payload.get("message_id") if isinstance(result_payload, dict) else None
                 message.whatsapp_message_id = str(whatsapp_message_id) if whatsapp_message_id is not None else None
                 sent_count += 1
@@ -205,6 +229,7 @@ async def _deliver_pending_messages(test_db: AsyncSession | None = None) -> dict
         }
     finally:
         try:
-            await db_engine.dispose()
+            if db_engine is not None and hasattr(db_engine, "dispose") and callable(db_engine.dispose):
+                await db_engine.dispose()
         except Exception as exc:
-            logger.error("Error disposing telegram outbox DB engine: %s", str(exc))
+            logger.error("Error disposing whatsapp outbox DB engine: %s", str(exc))

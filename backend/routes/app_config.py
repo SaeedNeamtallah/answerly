@@ -11,8 +11,9 @@ from backend.database.models import User
 from backend.runtime_config import get_runtime_value, load_runtime_config, update_runtime_config
 from backend.providers.llm.factory import LLMProviderFactory
 from backend.providers.vectordb.factory import VectorDBProviderFactory
-from backend.security.auth import get_current_db_user
+from backend.security.auth import get_current_db_user, require_platform_owner_access
 from backend.security.sanitization import sanitize_text
+from backend.services.answer_service import DEFAULT_ENTERPRISE_SYSTEM_PROMPT_AR
 
 router = APIRouter(prefix="/config", tags=["App Config"])
 
@@ -39,6 +40,8 @@ class ProviderUpdate(BaseModel):
     openrouter_api_key: str | None = None
     groq_api_key: str | None = None
     cerebras_api_key: str | None = None
+    agent_max_message_chars: int | None = Field(default=None, ge=100, le=4096)
+    default_system_prompt: str | None = None
 
 
 def _normalize_provider_choice(raw_value: object, *, available: list[str], fallback_value: str) -> str:
@@ -143,13 +146,15 @@ async def get_providers(
         "openrouter_api_key": _mask_api_key(get_runtime_value("openrouter_api_key", settings.openrouter_api_key)),
         "groq_api_key": _mask_api_key(get_runtime_value("groq_api_key", settings.groq_api_key)),
         "cerebras_api_key": _mask_api_key(get_runtime_value("cerebras_api_key", settings.cerebras_api_key)),
+        "agent_max_message_chars": get_runtime_value("agent_max_message_chars", settings.agent_max_message_chars),
+        "default_system_prompt": get_runtime_value("default_system_prompt", DEFAULT_ENTERPRISE_SYSTEM_PROMPT_AR),
     }
 
 
 @router.post("/providers")
 async def update_providers(
     payload: ProviderUpdate,
-    _current_user: User = Depends(get_current_db_user),
+    _current_user: User = Depends(require_platform_owner_access),
 ) -> Dict[str, object]:
     """Update runtime provider selections."""
     llm_provider = sanitize_text(payload.llm_provider, max_length=64, strip_html=True, allow_newlines=False).lower()
@@ -214,6 +219,10 @@ async def update_providers(
         updates["query_rewrite_enabled"] = payload.query_rewrite_enabled
     if payload.retrieval_hnsw_ef_search is not None:
         updates["retrieval_hnsw_ef_search"] = payload.retrieval_hnsw_ef_search
+    if payload.agent_max_message_chars is not None:
+        updates["agent_max_message_chars"] = payload.agent_max_message_chars
+    if payload.default_system_prompt is not None:
+        updates["default_system_prompt"] = payload.default_system_prompt.strip()
 
     # Extract dynamic API keys if provided
     for field_name in ["gemini_api_key", "cohere_api_key", "openrouter_api_key", "groq_api_key", "cerebras_api_key"]:
@@ -247,5 +256,7 @@ async def update_providers(
         "openrouter_api_key": _mask_api_key(config.get("openrouter_api_key") or settings.openrouter_api_key),
         "groq_api_key": _mask_api_key(config.get("groq_api_key") or settings.groq_api_key),
         "cerebras_api_key": _mask_api_key(config.get("cerebras_api_key") or settings.cerebras_api_key),
+        "agent_max_message_chars": config.get("agent_max_message_chars", settings.agent_max_message_chars),
+        "default_system_prompt": config.get("default_system_prompt", DEFAULT_ENTERPRISE_SYSTEM_PROMPT_AR),
     }
 

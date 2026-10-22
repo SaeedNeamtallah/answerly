@@ -14,13 +14,15 @@ logger = logging.getLogger(__name__)
 
 
 class CohereProvider(LLMInterface):
-    """Cohere provider implementation (embeddings only)."""
+    """Cohere provider implementation for embeddings and text generation."""
 
-    def __init__(self, api_key: str = None, embed_model: str = None):
+    def __init__(self, api_key: str = None, embed_model: str = None, chat_model: str = None):
         self.api_key = api_key or settings.cohere_api_key
         self.embed_model = embed_model or settings.cohere_embed_model
+        self.chat_model = chat_model or getattr(settings, "cohere_chat_model", "command-r-08-2024")
         self.client = cohere.Client(self.api_key)
-        logger.info(f"Cohere provider initialized with embedding model: {self.embed_model}")
+        self.async_client = cohere.AsyncClientV2(self.api_key)
+        logger.info(f"Cohere provider initialized with embed: {self.embed_model}, chat: {self.chat_model}")
 
     async def generate_text(
         self,
@@ -30,7 +32,25 @@ class CohereProvider(LLMInterface):
         max_tokens: Optional[int] = None,
         **kwargs
     ) -> str:
-        raise NotImplementedError("CohereProvider does not support text generation in this project.")
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        response = await self.async_client.chat(
+            model=self.chat_model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        content = ""
+        if response.message and response.message.content:
+            for item in response.message.content:
+                if hasattr(item, "text") and item.text:
+                    content += str(item.text)
+                elif isinstance(item, dict) and item.get("text"):
+                    content += str(item["text"])
+        return content
 
     async def generate_embeddings(
         self,
@@ -74,7 +94,7 @@ class CohereProvider(LLMInterface):
             raise
 
     def get_model_name(self) -> str:
-        return self.embed_model
+        return self.chat_model or self.embed_model
 
     def get_embedding_dimension(self) -> int:
         model = (self.embed_model or "").lower()

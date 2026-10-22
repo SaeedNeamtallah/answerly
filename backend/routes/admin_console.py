@@ -63,7 +63,8 @@ class AdminBotIntegrationResponse(BaseModel):
 class AdminConversationResponse(BaseModel):
     id: int
     owner_id: int
-    bot_integration_id: int
+    bot_integration_id: Optional[int] = None
+    whatsapp_integration_id: Optional[int] = None
     project_id: int
     status: str
     needs_human: bool
@@ -84,7 +85,8 @@ class AdminProjectResponse(BaseModel):
 class AdminConversationMessageResponse(BaseModel):
     id: int
     owner_id: int
-    bot_integration_id: int
+    bot_integration_id: Optional[int] = None
+    whatsapp_integration_id: Optional[int] = None
     conversation_id: int
     sender_type: str
     text: str
@@ -126,7 +128,8 @@ def _serialize_admin_conversation(conversation: Conversation) -> AdminConversati
     return AdminConversationResponse(
         id=int(conversation.id),
         owner_id=int(conversation.owner_id),
-        bot_integration_id=int(conversation.bot_integration_id),
+        bot_integration_id=int(conversation.bot_integration_id) if conversation.bot_integration_id is not None else None,
+        whatsapp_integration_id=int(conversation.whatsapp_integration_id) if getattr(conversation, "whatsapp_integration_id", None) is not None else None,
         project_id=int(conversation.project_id),
         status=conversation.status,
         needs_human=bool(conversation.needs_human),
@@ -348,7 +351,8 @@ async def list_admin_conversation_messages(
         AdminConversationMessageResponse(
             id=int(message.id),
             owner_id=int(message.owner_id),
-            bot_integration_id=int(message.bot_integration_id),
+            bot_integration_id=int(message.bot_integration_id) if message.bot_integration_id is not None else None,
+            whatsapp_integration_id=int(message.whatsapp_integration_id) if getattr(message, "whatsapp_integration_id", None) is not None else None,
             conversation_id=int(message.conversation_id),
             sender_type=message.sender_type,
             text=message.text,

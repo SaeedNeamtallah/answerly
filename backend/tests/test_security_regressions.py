@@ -31,7 +31,7 @@ class SecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
         signature = inspect.signature(app_config.update_providers)
         dependency = signature.parameters["_current_user"].default
         self.assertIsInstance(dependency, DependsParam)
-        self.assertIs(dependency.dependency, get_current_db_user)
+        self.assertIs(dependency.dependency, require_platform_owner_access)
 
     def test_provider_get_requires_authenticated_user_dependency(self):
         signature = inspect.signature(app_config.get_providers)

@@ -75,6 +75,9 @@ class OpenAICompatProvider(LLMInterface):
             message = choices[0].get("message") or {}
             content = message.get("content")
             if not content:
+                # Support reasoning models that place thinking in reasoning / reasoning_content
+                content = message.get("reasoning") or message.get("reasoning_content")
+            if not content:
                 raise ValueError("Empty content returned from provider")
 
             return content

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { Building2, Globe2, ShieldCheck, UserRound } from "lucide-react";
 
 import { changePassword, getMe } from "@/lib/api/auth";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { queryKeys } from "@/lib/api/queryKeys";
 
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -51,6 +52,9 @@ export default function AccountPage() {
     onSuccess: () => {
       toast.success("Password updated");
       form.reset();
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to update password"));
     },
   });
 

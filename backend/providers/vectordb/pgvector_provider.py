@@ -2,8 +2,8 @@
 PGVector Provider Implementation.
 Uses PostgreSQL with pgvector extension for vector storage.
 """
-from typing import List, Dict, Any, Optional, Tuple
-from sqlalchemy import cast, delete, func, select, text, update as sa_update
+from typing import List, Dict, Any, Optional, Tuple, Union
+from sqlalchemy import cast, delete, func, literal_column, select, text, update as sa_update
 from pgvector.sqlalchemy import Vector
 from backend.providers.vectordb.interface import VectorDBInterface
 from backend.database.models import Chunk, Project
@@ -122,7 +122,7 @@ class PGVectorProvider(VectorDBInterface):
 
         where_clauses = [
             "c.embedding IS NOT NULL",
-            "vector_dims(c.embedding) = :query_dimension",
+            f"vector_dims(c.embedding) = {int(query_dimension)}",
             "p.owner_id = :owner_id",
         ]
         params: Dict[str, Any] = {
@@ -365,7 +365,7 @@ class PGVectorProvider(VectorDBInterface):
                 Chunk.project_id == Project.id,
             ).where(
                 Chunk.embedding.isnot(None),
-                func.vector_dims(Chunk.embedding) == query_dimension,
+                func.vector_dims(Chunk.embedding) == literal_column(str(int(query_dimension))),
                 Project.owner_id == filter_dict["owner_id"],
             )
 
@@ -418,6 +418,11 @@ class PGVectorProvider(VectorDBInterface):
             session_maker = self._get_session_maker(kwargs.get("session_maker"))
             async with session_maker() as session:
                 project_id = kwargs.get('project_id')
+                if project_id is None and isinstance(collection_name, str) and collection_name.startswith("project_"):
+                    try:
+                        project_id = int(collection_name.replace("project_", ""))
+                    except (ValueError, TypeError):
+                        project_id = None
                 if project_id:
                     stmt = delete(Chunk).where(Chunk.project_id == project_id)
                     await session.execute(stmt)
@@ -431,9 +436,9 @@ class PGVectorProvider(VectorDBInterface):
 
     async def delete_vectors(
         self,
-        collection_name: str,
+        collection_name: Union[str, Dict[str, Any]] = "",
         *,
-        filter_dict: Dict[str, Any],
+        filter_dict: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> bool:
         """
@@ -443,6 +448,10 @@ class PGVectorProvider(VectorDBInterface):
         means deleting the matching `chunks` rows.
         """
         try:
+            if isinstance(collection_name, dict) and filter_dict is None:
+                filter_dict = collection_name
+                collection_name = f"project_{filter_dict.get('project_id', '')}"
+
             if not isinstance(filter_dict, dict) or not filter_dict:
                 raise ValueError("filter_dict is required when deleting vectors")
 
@@ -526,6 +535,11 @@ class PGVectorProvider(VectorDBInterface):
             session_maker = self._get_session_maker(kwargs.get("session_maker"))
             async with session_maker() as session:
                 project_id = kwargs.get('project_id')
+                if project_id is None and isinstance(collection_name, str) and collection_name.startswith("project_"):
+                    try:
+                        project_id = int(collection_name.replace("project_", ""))
+                    except (ValueError, TypeError):
+                        project_id = None
                 if project_id:
                     stmt = select(Project).where(Project.id == project_id)
                     owner_id = kwargs.get('owner_id')

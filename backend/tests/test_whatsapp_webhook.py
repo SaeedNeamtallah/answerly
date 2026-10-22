@@ -72,5 +72,19 @@ class WhatsAppWebhookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len([x for x in db.adds if isinstance(x, ConversationMessage)]), 0)
             mock_enqueue.assert_not_called()
 
+    async def test_whatsapp_group_jid_is_ignored(self):
+        db = _FakeDb()
+        service = WhatsAppWebhookService()
+        update = {
+            "remoteJid": "123456789-987654@g.us",
+            "pushName": "Group Member",
+            "text": "Hello in group",
+            "messageId": "msg-999",
+            "timestamp": 1600000000
+        }
+        result = await service.handle_update(db, integration_id=1, update=update)
+        self.assertEqual(result, {"ok": True, "ignored": True, "reason": "group_messages_disabled"})
+
+
 if __name__ == "__main__":
     unittest.main()

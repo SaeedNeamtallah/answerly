@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مناقشة تكامل تليجرام وواتساب - RAGMind</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&family=Tajawal:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary-color: #2563eb;
+            --secondary-color: #1e40af;
+            --bg-color: #f8fafc;
+            --surface-color: #ffffff;
+            --text-color: #1e293b;
+            --text-muted: #64748b;
+            --border-color: #e2e8f0;
+            --accent-color: #10b981;
+        }
+        body {
+            font-family: 'Cairo', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            line-height: 1.8;
+            margin: 0;
+            padding: 0;
+        }
+        .container {
+            max-width: 900px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+        .header h1 {
+            font-family: 'Tajawal', sans-serif;
+            color: var(--primary-color);
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+        .header p {
+            color: var(--text-muted);
+            font-size: 1.2rem;
+        }
+        .card {
+            background-color: var(--surface-color);
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            padding: 30px;
+            margin-bottom: 30px;
+            border: 1px solid var(--border-color);
+            transition: transform 0.2s ease-in-out;
+        }
+        .card:hover {
+            transform: translateY(-5px);
+        }
+        .card-header {
+            display: flex;
+            align-items: center;
+            border-bottom: 2px solid var(--border-color);
+            padding-bottom: 15px;
+            margin-bottom: 20px;
+        }
+        .card-header h2 {
+            font-family: 'Tajawal', sans-serif;
+            color: var(--secondary-color);
+            margin: 0;
+            font-size: 1.8rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .icon {
+            font-size: 2rem;
+        }
+        .content-list {
+            list-style-type: none;
+            padding: 0;
+        }
+        .content-list li {
+            position: relative;
+            padding-right: 30px;
+            margin-bottom: 15px;
+            font-size: 1.1rem;
+        }
+        .content-list li::before {
+            content: "•";
+            color: var(--primary-color);
+            font-weight: bold;
+            font-size: 1.5rem;
+            position: absolute;
+            right: 0;
+            top: -5px;
+        }
+        .highlight {
+            font-weight: 800;
+            color: var(--primary-color);
+        }
+        .badge {
+            background-color: #e0f2fe;
+            color: #0284c7;
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            font-family: monospace;
+            direction: ltr;
+            display: inline-block;
+        }
+        .quote {
+            background-color: #f0fdf4;
+            border-right: 4px solid var(--accent-color);
+            padding: 15px 20px;
+            margin: 20px 0;
+            font-style: italic;
+            border-radius: 4px 0 0 4px;
+        }
+        @media (max-width: 768px) {
+            .container {
+                margin: 20px;
+            }
+            .header h1 {
+                font-size: 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>دليل مناقشة تكامل تليجرام وواتساب</h1>
+            <p>مشروع RAGMind - الهيكلية والمعمارية البرمجية</p>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <span class="icon">🏛️</span>
+                <h2>أولاً: الفلسفة المعمارية العامة</h2>
+            </div>
+            <div class="quote">
+                "يا دكتور، في مشروع RAGMind، لم نقم بعمل ربط بسيط (Synchronous) للرد على الرسائل، بل صممنا معمارية تعتمد على الأحداث (Event-Driven Architecture) ونمط صندوق الصادر (Outbox Pattern) لضمان الموثوقية العالية وسرعة الاستجابة."
+            </div>
+            <ul class="content-list">
+                <li><span class="highlight">الاستجابة الفورية (Fast Webhook Acknowledgment):</span> عند استلام رسالة عبر Webhook، يقوم خادم FastAPI بحفظها في قاعدة البيانات (PostgreSQL) وإرجاع استجابة <span class="badge">200 OK</span> فوراً لمنع انقطاع الاتصال (Timeout).</li>
+                <li><span class="highlight">المعالجة غير المتزامنة (Asynchronous Processing):</span> يتم وضع مهمة توليد الرد في طابور مهام <span class="badge">Celery Queue</span> بدلاً من انتظار الـ LLM، مما يمنع تجمد النظام.</li>
+                <li><span class="highlight">الفصل بين المهام (Decoupling):</span> نستخدم عمال (Celery Workers) منفصلين؛ عامل للبحث في الـ Vector DB واستدعاء الذكاء الاصطناعي، وعامل آخر لتسليم الرسائل (Outbox Delivery).</li>
+            </ul>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <span class="icon">✈️</span>
+                <h2>ثانياً: تفاصيل تكامل تليجرام (Telegram)</h2>
+            </div>
+            <ul class="content-list">
+                <li><span class="highlight">دعم الشركات المتعددة (Multi-Tenant SaaS):</span> النظام غير مقتصر على بوت واحد؛ بل صممنا <span class="badge">BotIntegration Model</span> يتيح لأي شركة إدخال الـ Token الخاص بها لإنشاء Webhook ديناميكي <span class="badge">/telegram/webhook/{id}/{secret}</span>.</li>
+                <li><span class="highlight">الأمان والتشفير (Security & Encryption):</span> تُشفر جميع الـ Bot Tokens في قاعدة البيانات، ونستخدم ترويسة <span class="badge">X-Telegram-Bot-Api-Secret-Token</span> للتحقق من هوية مرسل الطلبات.</li>
+                <li><span class="highlight">نمط صندوق الصادر (The Outbox Pattern):</span> بعد توليد الإجابة، تُحفظ بحالة <span class="badge">delivery_status="pending"</span>، ثم يقوم عامل متخصص بمحاولة إرسالها لتفادي أي أعطال أو حظر من تليجرام (Rate Limiting).</li>
+            </ul>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <span class="icon">💬</span>
+                <h2>ثالثاً: تفاصيل تكامل واتساب (WhatsApp)</h2>
+            </div>
+            <ul class="content-list">
+                <li><span class="highlight">استخدام معمارية الـ Microservice (WhatsApp Bridge):</span> لتجاوز قيود Meta السعرية والبيروقراطية، بنينا خدمة مصغرة مستقلة باستخدام <span class="badge">NodeJS</span> ومكتبة <span class="badge">Baileys</span> لمحاكاة بروتوكول WhatsApp Web.</li>
+                <li><span class="highlight">إدارة الجلسات (Session & QR Management):</span> يولد النظام <span class="badge">QR Code</span> للشركة للربط، وتتم إدارة حالات الجلسة برمجياً (تهيئة، جاهزية، متصل، منفصل).</li>
+                <li><span class="highlight">تواصل ثنائي الاتجاه (Two-way Webhooks):</span> ترسل الخدمة المصغرة إشعارات بالرسائل الجديدة إلى الخادم الرئيسي (Python) عبر Webhooks مخصصة <span class="badge">/whatsapp/webhook/{session_id}</span>.</li>
+            </ul>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <span class="icon">🧠</span>
+                <h2>رابعاً: ربط قنوات المحادثة بمحرك الذكاء الاصطناعي (RAG Engine)</h2>
+            </div>
+            <ul class="content-list">
+                <li><span class="highlight">عزل البيانات (Data Isolation):</span> كل بوت مرتبط بـ <span class="badge">owner_id</span> و <span class="badge">project_id</span>. عند البحث في <span class="badge">pgvector</span>، نمرر هذه القيم كفلاتر لمنع أي تسريب لبيانات شركة إلى شركة أخرى.</li>
+                <li><span class="highlight">الموجه الرئيسي (QueryController):</span> تمر جميع رسائل واتساب وتليجرام عبر <span class="badge">CustomerBotQueryService</span> الذي يربط الرسائل بالمستندات الصحيحة.</li>
+                <li><span class="highlight">ذاكرة السياق (Context Memory):</span> تقوم خدمة <span class="badge">ConversationService</span> بحفظ تاريخ المحادثات لكل عميل، ليتمكن الـ LLM من فهم سياق الأسئلة المتعاقبة.</li>
+            </ul>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <span class="icon">🌟</span>
+                <h2>الخلاصة الهندسية لإبهار اللجنة</h2>
+            </div>
+            <ul class="content-list">
+                <li><span class="highlight">Scalability (قابلية التوسع):</span> فصل الاستلام عن المعالجة يمكن النظام من تحمل آلاف الطلبات المتزامنة.</li>
+                <li><span class="highlight">Idempotency & Fault Tolerance:</span> استخدام الـ Outbox Pattern يحمينا من ضياع الرسائل أو تكرارها.</li>
+                <li><span class="highlight">Tenant Isolation (عزل المستأجرين):</span> بيئة آمنة متعددة الشركات بفضل فلترة قواعد البيانات الموجهة.</li>
+                <li><span class="highlight">Agility (المرونة):</span> فصل الـ WhatsApp Bridge كخدمة مستقلة يتيح لنا تحديثها دون إيقاف الخادم الرئيسي للذكاء الاصطناعي.</li>
+            </ul>
+        </div>
+    </div>
+</body>
+</html>

@@ -32,7 +32,7 @@ export function AppShell({
 
   return (
     <RoleGuard variant={variant}>
-      <div className="flex min-h-screen bg-background">
+      <div className="flex min-h-screen bg-background" suppressHydrationWarning>
         <Sidebar items={items} />
         <div className="flex min-h-screen min-w-0 flex-1 flex-col">
           <Topbar variant={variant} />

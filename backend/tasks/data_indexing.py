@@ -45,9 +45,10 @@ async def _index_project(task_instance, project_id: int, do_reset: bool):
     task_status = "failure"
     task_record = None
     session_maker = None
+    db_engine = None
     try:
         (
-            _db_engine,
+            db_engine,
             session_maker,
             document_loader,
             chunking_service,
@@ -243,3 +244,8 @@ async def _index_project(task_instance, project_id: int, do_reset: bool):
             task_name="index_project_task",
             status=task_status,
         ).observe(time.perf_counter() - task_start)
+        try:
+            if db_engine is not None and hasattr(db_engine, "dispose") and callable(db_engine.dispose):
+                await db_engine.dispose()
+        except Exception as exc:
+            logger.error("Error during engine cleanup in index_project_task: %s", str(exc))

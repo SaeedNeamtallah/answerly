@@ -413,6 +413,20 @@ class DocumentController:
             if not asset:
                 return False
             
+            # Clean up vector database vectors
+            try:
+                vector_provider = VectorDBProviderFactory.create_provider()
+                await vector_provider.delete_vectors(
+                    {"asset_id": asset_id, "project_id": asset.project_id, "owner_id": owner_id}
+                )
+            except Exception as vec_err:
+                logger.warning(
+                    "Error deleting vectors for asset_id=%s, project_id=%s: %s",
+                    asset_id,
+                    asset.project_id,
+                    str(vec_err),
+                )
+
             # Delete file
             await self.file_service.delete_file(asset.file_path)
             

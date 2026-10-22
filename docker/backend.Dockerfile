@@ -19,9 +19,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # 6. نسخ ملفات runtime فقط لتقليل build context وتحسين الكاش
 COPY backend ./backend
-COPY telegram_bot ./telegram_bot
-COPY app_config.json ./app_config.json
-COPY bot_config.json ./bot_config.json
+COPY app_config.example.json ./app_config.example.json
+COPY bot_config.example.json ./bot_config.example.json
 
 RUN addgroup --system ragmind \
     && adduser --system --ingroup ragmind --home /app ragmind \

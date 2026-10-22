@@ -32,6 +32,9 @@ async def google_login(request: GoogleLoginRequest, db: AsyncSession = Depends(g
     if not idinfo:
         raise HTTPException(status_code=400, detail="Invalid Google token")
 
+    if idinfo.get("email_verified") is not True:
+        raise HTTPException(status_code=400, detail="Google account email is not verified")
+
     email = idinfo.get("email")
     google_id = idinfo.get("sub")
     if not email or not google_id:

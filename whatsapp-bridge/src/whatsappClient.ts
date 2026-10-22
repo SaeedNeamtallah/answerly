@@ -52,9 +52,13 @@ function sessionPathFor(sessionId: string) {
 
 async function reportSessionStatus(sessionId: string, status: SessionStatus, lastError?: string | null) {
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bridgeSecret) {
+      headers['X-WhatsApp-Bridge-Secret'] = bridgeSecret;
+    }
     await fetch(`${backendUrl}/whatsapp/webhook/${sessionId}/status`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ status, last_error: lastError || null }),
     });
   } catch (err) {
@@ -229,6 +233,9 @@ async function startSession(sessionId: string, reconnectAttempts = 0) {
       if (!msg.message || msg.key.fromMe) continue;
       
       const remoteJid = msg.key.remoteJid;
+      if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid.includes('@broadcast') || remoteJid.endsWith('@newsletter')) {
+        continue;
+      }
       const pushName = msg.pushName;
       const text = msg.message.conversation || msg.message.extendedTextMessage?.text;
       if (!text) continue;
@@ -236,9 +243,13 @@ async function startSession(sessionId: string, reconnectAttempts = 0) {
       console.log(`Received WhatsApp message from ${pushName} (${remoteJid}): ${text}`);
 
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (bridgeSecret) {
+          headers['X-WhatsApp-Bridge-Secret'] = bridgeSecret;
+        }
         await fetch(`${backendUrl}/whatsapp/webhook/${sessionId}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             remoteJid,
             pushName,
@@ -348,5 +359,9 @@ export const sendMessage = async (sessionId: string, jid: string, text: string) 
 
   // Ensure jid has the correct suffix
   const remoteJid = jid.includes('@') ? jid : `${jid}@s.whatsapp.net`;
+  if (remoteJid.endsWith('@g.us') || remoteJid.includes('@broadcast') || remoteJid.endsWith('@newsletter')) {
+    logger.warn({ sessionId, remoteJid }, 'Blocked attempt to send message to group/broadcast');
+    throw new Error(`Sending messages to WhatsApp groups is disabled (${remoteJid})`);
+  }
   await session.sock.sendMessage(remoteJid, { text });
 };

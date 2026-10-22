@@ -1,13 +1,13 @@
 """
 LLM Provider Factory.
 Creates LLM and embedding provider instances using a registry-based Factory Pattern.
+Only fully verified, operational models are registered.
 """
 import logging
 from typing import Callable, Dict, List
 
 from backend.config import settings
 from backend.providers.llm.enums import EmbeddingProvider, LLMProvider
-from backend.providers.llm.gemini_provider import GeminiProvider
 from backend.providers.llm.interface import LLMInterface
 from backend.providers.llm.openai_compat_provider import OpenAICompatProvider
 from backend.runtime_config import get_runtime_value
@@ -27,15 +27,23 @@ class LLMProviderFactory:
         if cls._initialized:
             return
 
-        cls.register_provider(LLMProvider.GEMINI.value, cls._build_gemini_provider)
-        cls.register_provider(LLMProvider.GEMINI_2_5_LITE_FLASH.value, cls._build_gemini_lite_provider)
-        cls.register_provider(LLMProvider.OPENROUTER_GEMINI_2_0_FLASH.value, cls._build_openrouter_gemini_2_flash_provider)
-        cls.register_provider(LLMProvider.OPENROUTER_FREE.value, cls._build_openrouter_free_provider)
-        cls.register_provider(LLMProvider.OPENROUTER_GEMMA_4_26B_A4B.value, cls._build_openrouter_gemma_4_26b_a4b_provider)
-        cls.register_provider(LLMProvider.GROQ_LLAMA_3_3_70B_VERSATILE.value, cls._build_groq_llama_3_3_70b_versatile_provider)
-        cls.register_provider(LLMProvider.CEREBRAS_LLAMA_3_1_8B.value, cls._build_cerebras_llama_3_1_8b_provider)
+        # Groq Ultra-Fast Models
+        cls.register_provider(LLMProvider.GROQ_GPT_OSS_120B.value, cls._build_groq_gpt_oss_120b_provider)
+        cls.register_provider(LLMProvider.GROQ_QWEN_3_8_27B.value, cls._build_groq_qwen_3_8_27b_provider)
+        cls.register_provider(LLMProvider.GROQ_ALLAM_2_7B.value, cls._build_groq_allam_2_7b_provider)
+        cls.register_provider(LLMProvider.GROQ_GPT_OSS_20B.value, cls._build_groq_gpt_oss_20b_provider)
 
-        cls.register_embedding_provider(EmbeddingProvider.GEMINI.value, cls._build_gemini_provider)
+        # Cohere Enterprise & Multilingual Models
+        cls.register_provider(LLMProvider.COHERE_COMMAND_R.value, cls._build_cohere_command_r_provider)
+        cls.register_provider(LLMProvider.COHERE_AYA_EXPANSE.value, cls._build_cohere_aya_expanse_provider)
+        cls.register_provider(LLMProvider.COHERE_COMMAND_R7B.value, cls._build_cohere_command_r7b_provider)
+
+        # OpenRouter Free High-Quota Models
+        cls.register_provider(LLMProvider.OPENROUTER_FREE.value, cls._build_openrouter_free_provider)
+        cls.register_provider(LLMProvider.OPENROUTER_MINIMAX_M3_1.value, cls._build_openrouter_minimax_m3_1_provider)
+        cls.register_provider(LLMProvider.OPENROUTER_NEMOTRON_3_5.value, cls._build_openrouter_nemotron_3_5_provider)
+
+        # Embedding Providers (Cohere Multilingual v3.0, 1024 dims)
         cls.register_embedding_provider(EmbeddingProvider.COHERE.value, cls._build_cohere_provider)
 
         cls._initialized = True
@@ -61,27 +69,6 @@ class LLMProviderFactory:
             headers["X-Title"] = settings.openrouter_app_name
         return headers
 
-    @staticmethod
-    def _build_gemini_provider() -> LLMInterface:
-        api_key = get_runtime_value("gemini_api_key", settings.gemini_api_key)
-        return GeminiProvider(api_key=api_key)
-
-    @staticmethod
-    def _build_gemini_lite_provider() -> LLMInterface:
-        api_key = get_runtime_value("gemini_api_key", settings.gemini_api_key)
-        return GeminiProvider(api_key=api_key, model_name=settings.gemini_lite_model)
-
-    @classmethod
-    def _build_openrouter_gemini_2_flash_provider(cls) -> LLMInterface:
-        api_key = get_runtime_value("openrouter_api_key", settings.openrouter_api_key)
-        return OpenAICompatProvider(
-            api_key=api_key,
-            base_url=settings.openrouter_base_url,
-            model_name=settings.openrouter_gemini_2_flash_model,
-            provider_label="OpenRouter",
-            extra_headers=cls._build_openrouter_headers(),
-        )
-
     @classmethod
     def _build_openrouter_free_provider(cls) -> LLMInterface:
         api_key = get_runtime_value("openrouter_api_key", settings.openrouter_api_key)
@@ -94,35 +81,84 @@ class LLMProviderFactory:
         )
 
     @classmethod
-    def _build_openrouter_gemma_4_26b_a4b_provider(cls) -> LLMInterface:
+    def _build_openrouter_minimax_m3_1_provider(cls) -> LLMInterface:
         api_key = get_runtime_value("openrouter_api_key", settings.openrouter_api_key)
         return OpenAICompatProvider(
             api_key=api_key,
             base_url=settings.openrouter_base_url,
-            model_name=settings.openrouter_gemma_4_26b_a4b_model,
+            model_name=settings.openrouter_minimax_m3_1_model,
+            provider_label="OpenRouter",
+            extra_headers=cls._build_openrouter_headers(),
+        )
+
+    @classmethod
+    def _build_openrouter_nemotron_3_5_provider(cls) -> LLMInterface:
+        api_key = get_runtime_value("openrouter_api_key", settings.openrouter_api_key)
+        return OpenAICompatProvider(
+            api_key=api_key,
+            base_url=settings.openrouter_base_url,
+            model_name=settings.openrouter_nemotron_3_5_model,
             provider_label="OpenRouter",
             extra_headers=cls._build_openrouter_headers(),
         )
 
     @staticmethod
-    def _build_groq_llama_3_3_70b_versatile_provider() -> LLMInterface:
+    def _build_groq_gpt_oss_120b_provider() -> LLMInterface:
         api_key = get_runtime_value("groq_api_key", settings.groq_api_key)
         return OpenAICompatProvider(
             api_key=api_key,
             base_url=settings.groq_base_url,
-            model_name=settings.groq_llama_3_3_70b_versatile_model,
+            model_name=settings.groq_gpt_oss_120b_model,
             provider_label="Groq",
         )
 
     @staticmethod
-    def _build_cerebras_llama_3_1_8b_provider() -> LLMInterface:
-        api_key = get_runtime_value("cerebras_api_key", settings.cerebras_api_key)
+    def _build_groq_qwen_3_8_27b_provider() -> LLMInterface:
+        api_key = get_runtime_value("groq_api_key", settings.groq_api_key)
         return OpenAICompatProvider(
             api_key=api_key,
-            base_url=settings.cerebras_base_url,
-            model_name=settings.cerebras_llama_3_1_8b_model,
-            provider_label="Cerebras",
+            base_url=settings.groq_base_url,
+            model_name=settings.groq_qwen_3_8_27b_model,
+            provider_label="Groq",
         )
+
+    @staticmethod
+    def _build_groq_allam_2_7b_provider() -> LLMInterface:
+        api_key = get_runtime_value("groq_api_key", settings.groq_api_key)
+        return OpenAICompatProvider(
+            api_key=api_key,
+            base_url=settings.groq_base_url,
+            model_name=settings.groq_allam_2_7b_model,
+            provider_label="Groq",
+        )
+
+    @staticmethod
+    def _build_groq_gpt_oss_20b_provider() -> LLMInterface:
+        api_key = get_runtime_value("groq_api_key", settings.groq_api_key)
+        return OpenAICompatProvider(
+            api_key=api_key,
+            base_url=settings.groq_base_url,
+            model_name=settings.groq_gpt_oss_20b_model,
+            provider_label="Groq",
+        )
+
+    @staticmethod
+    def _build_cohere_command_r_provider() -> LLMInterface:
+        from backend.providers.llm.cohere_provider import CohereProvider
+        api_key = get_runtime_value("cohere_api_key", settings.cohere_api_key)
+        return CohereProvider(api_key=api_key, chat_model=settings.cohere_chat_model)
+
+    @staticmethod
+    def _build_cohere_aya_expanse_provider() -> LLMInterface:
+        from backend.providers.llm.cohere_provider import CohereProvider
+        api_key = get_runtime_value("cohere_api_key", settings.cohere_api_key)
+        return CohereProvider(api_key=api_key, chat_model=settings.cohere_aya_model)
+
+    @staticmethod
+    def _build_cohere_command_r7b_provider() -> LLMInterface:
+        from backend.providers.llm.cohere_provider import CohereProvider
+        api_key = get_runtime_value("cohere_api_key", settings.cohere_api_key)
+        return CohereProvider(api_key=api_key, chat_model=settings.cohere_command_r7b_model)
 
     @staticmethod
     def _build_cohere_provider() -> LLMInterface:
@@ -136,7 +172,7 @@ class LLMProviderFactory:
         Create LLM provider instance.
         
         Args:
-            provider_name: Name of provider ('gemini', 'openai', etc.)
+            provider_name: Name of provider ('groq-gpt-oss-120b', 'cohere-command-r', etc.)
                           Defaults to settings.llm_provider
         
         Returns:
@@ -164,7 +200,7 @@ class LLMProviderFactory:
         Create embedding provider instance.
 
         Args:
-            provider_name: Name of provider ('gemini', 'cohere', etc.)
+            provider_name: Name of provider ('cohere', etc.)
                           Defaults to settings.embedding_provider
 
         Returns:

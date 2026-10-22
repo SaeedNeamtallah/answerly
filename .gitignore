@@ -133,4 +133,13 @@ load_env.ps1
 newplan.md
 tmp/
 frontend-next/test-results/
+frontend-next/auth.json
+.playwright-mcp/
+ragmind_api_dump.json
+*.tar.gz
+*.lnk
+*.bak*
+scratch/
 screens/
+
+whatsapp-bridge/sessions/

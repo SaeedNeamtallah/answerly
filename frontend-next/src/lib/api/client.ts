@@ -94,8 +94,15 @@ export async function apiRequest<T>(
 
     if (response.status === 401) {
       clearAuthSession();
-      redirectToLogin();
-      throw new ApiError(401, "Unauthorized", payload);
+      if (auth && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+        redirectToLogin();
+      }
+      const detail =
+        typeof payload === "object" && payload && "detail" in payload
+          ? (payload as { detail?: string }).detail
+          : undefined;
+      const message = typeof detail === "string" && detail.trim() ? detail : "Unauthorized";
+      throw new ApiError(401, message, payload);
     }
 
     if (response.status === 403) {

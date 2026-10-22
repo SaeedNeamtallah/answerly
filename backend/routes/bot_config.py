@@ -25,7 +25,7 @@ from backend.security.event_service import log_event
 from backend.security.security_event import SecurityEventType, SecuritySeverity
 from backend.security.sanitization import sanitize_text
 from backend.shared_config_paths import get_bot_config_path
-from telegram_bot.config import bot_settings
+from backend.legacy_telegram_bot.config import bot_settings
 
 
 logger = logging.getLogger(__name__)

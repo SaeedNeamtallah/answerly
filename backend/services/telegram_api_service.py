@@ -6,6 +6,8 @@ from typing import Any
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
@@ -96,18 +98,44 @@ class TelegramAPIService:
             "ip_address": result.get("ip_address"),
         }
 
-    async def send_message(self, token: str, chat_id: str, text: str) -> dict[str, Any]:
+    async def send_message(
+        self,
+        token: str,
+        chat_id: str,
+        text: str,
+        *,
+        parse_mode: str | None = None,
+    ) -> dict[str, Any]:
         clean_text = str(text or "").strip()
         if not clean_text:
             raise TelegramAPIError("Message text is required")
-        data = await self._post(
-            token,
-            "sendMessage",
-            {
-                "chat_id": str(chat_id),
-                "text": clean_text[:4096],
-                "disable_web_page_preview": True,
-            },
-        )
-        return data.get("result") or {}
+        if str(chat_id).startswith("-"):
+            raise TelegramAPIError("Sending messages to Telegram groups is disabled")
+        payload: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "text": clean_text[:4096],
+            "disable_web_page_preview": True,
+        }
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+
+        try:
+            data = await self._post(token, "sendMessage", payload)
+            return data.get("result") or {}
+        except TelegramAPIError as exc:
+            if parse_mode:
+                from backend.services.channel_formatter import strip_markdown
+                logger.warning(
+                    "Telegram message sending with parse_mode=%s failed, falling back to plain text: %s",
+                    parse_mode,
+                    exc,
+                )
+                fallback_payload: dict[str, Any] = {
+                    "chat_id": str(chat_id),
+                    "text": strip_markdown(clean_text)[:4096],
+                    "disable_web_page_preview": True,
+                }
+                data = await self._post(token, "sendMessage", fallback_payload)
+                return data.get("result") or {}
+            raise
 

@@ -44,3 +44,20 @@ class TokenCryptoService:
         except InvalidToken as exc:
             raise SecretConfigurationError("Stored token cannot be decrypted with the configured key") from exc
 
+
+class TokenEncryptionService(TokenCryptoService):
+    """Alias around TokenCryptoService with encrypt/decrypt/hash_secret names."""
+
+    def encrypt_secret(self, value: str) -> str:
+        return self.encrypt_token(value)
+
+    def decrypt_secret(self, value: str) -> str:
+        return self.decrypt_token(value)
+
+    def hash_secret(self, value: str) -> str:
+        return self.hash_token(value)
+
+
+__all__ = ["SecretConfigurationError", "TokenCryptoService", "TokenEncryptionService"]
+
+

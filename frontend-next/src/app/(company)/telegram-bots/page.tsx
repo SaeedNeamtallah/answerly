@@ -8,6 +8,7 @@ import {
   createBotIntegration,
   listBotIntegrations,
 } from "@/lib/api/botIntegrations";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
 
 import { BotFormDrawer, type BotFormValues } from "@/components/bots/BotFormDrawer";
@@ -43,6 +44,9 @@ export default function TelegramBotsPage() {
     onSuccess: () => {
       toast.success("Bot integration created");
       queryClient.invalidateQueries({ queryKey: ["botIntegrations"] });
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to create bot integration"));
     },
   });
 

@@ -211,30 +211,35 @@ resource postgresVectorExtension 'Microsoft.DBforPostgreSQL/flexibleServers/conf
   }
 }
 
-resource redis 'Microsoft.Cache/redisEnterprise@2025-07-01' = {
+resource redisApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: redisName
-  location: redisLocation
-  sku: {
-    name: 'Balanced_B0'
-  }
+  location: location
   properties: {
-    encryption: {}
-    highAvailability: 'Disabled'
-    minimumTlsVersion: '1.2'
-    publicNetworkAccess: 'Enabled'
-  }
-}
-
-resource redisDatabase 'Microsoft.Cache/redisEnterprise/databases@2025-07-01' = {
-  name: 'default'
-  parent: redis
-  properties: {
-    accessKeysAuthentication: 'Enabled'
-    clientProtocol: 'Encrypted'
-    clusteringPolicy: 'NoCluster'
-    evictionPolicy: 'VolatileLRU'
-    modules: []
-    port: 10000
+    managedEnvironmentId: acaEnvironment.id
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: {
+        external: false
+        targetPort: 6379
+        transport: 'tcp'
+      }
+    }
+    template: {
+      containers: [
+        {
+          name: 'redis'
+          image: 'redis:7-alpine'
+          resources: {
+            cpu: json('0.25')
+            memory: '0.5Gi'
+          }
+        }
+      ]
+      scale: {
+        minReplicas: 1
+        maxReplicas: 1
+      }
+    }
   }
 }
 
@@ -266,9 +271,8 @@ resource uploadsMount 'Microsoft.App/managedEnvironments/storages@2024-03-01' = 
 }
 
 var acrCredentials = registry.listCredentials()
-var redisKey = redisDatabase.listKeys().primaryKey
 var databaseUrl = 'postgresql+asyncpg://${postgresAdminLogin}:${uriComponent(postgresAdminPassword)}@${postgres.properties.fullyQualifiedDomainName}:5432/${postgresDatabaseName}?ssl=require'
-var redisCeleryUrl = 'rediss://:${uriComponent(redisKey)}@${redis.properties.hostName}:${redisDatabase.properties.port}/0?ssl_cert_reqs=required'
+var redisCeleryUrl = 'redis://${redisApp.properties.configuration.ingress.fqdn}:6379/0'
 var corsOrigins = '["${effectivePublicWebOrigin}"]'
 var publicWebhookBaseUrl = effectivePublicApiBaseUrl
 

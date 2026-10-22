@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { Loader2, Send, Bot, User, Sparkles } from "lucide-react";
+import ReactMarkdown from "react-markdown";
 
 import type { QueryResponse } from "@/lib/types/query";
 import { cn } from "@/lib/utils/cn";
@@ -10,20 +11,30 @@ export function TestChatPanel({
   onSubmit,
   isPending,
   result,
+  activeModelName,
 }: {
   onSubmit: (question: string) => void;
   isPending: boolean;
   result?: QueryResponse | null;
+  activeModelName?: string;
 }) {
   const [question, setQuestion] = useState("");
 
   return (
     <div className="flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden h-[600px]">
       <div className="border-b border-slate-200 bg-slate-50/50 px-5 py-4 flex items-center justify-between">
-        <h3 className="font-semibold text-slate-900 flex items-center gap-2">
-          <Bot className="size-4 text-indigo-500" />
-          Test Query
-        </h3>
+        <div className="flex items-center gap-3">
+          <h3 className="font-semibold text-slate-900 flex items-center gap-2">
+            <Bot className="size-4 text-indigo-500" />
+            Test Query
+          </h3>
+          {activeModelName && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
+              <Sparkles className="size-3 text-indigo-500" />
+              {activeModelName}
+            </span>
+          )}
+        </div>
         {isPending && (
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium ring-1 ring-inset bg-indigo-50 text-indigo-700 ring-indigo-200">
             <Loader2 className="size-3 animate-spin" /> Thinking...
@@ -39,7 +50,7 @@ export function TestChatPanel({
                 <User className="size-4" />
               </div>
               <div className="rounded-2xl rounded-tr-none bg-slate-200 px-5 py-3.5 text-sm text-slate-800 shadow-sm">
-                <p className="whitespace-pre-wrap">{question || "Previous question"}</p>
+                <p className="whitespace-pre-wrap" dir="auto">{question || "Previous question"}</p>
               </div>
             </div>
 
@@ -48,8 +59,10 @@ export function TestChatPanel({
                 <Bot className="size-4" />
               </div>
               <div className="space-y-3 min-w-0">
-                <div className="rounded-2xl rounded-tl-none border border-slate-200 bg-white px-5 py-3.5 text-sm text-slate-700 shadow-sm leading-relaxed">
-                  <p className="whitespace-pre-wrap">{result.answer}</p>
+                <div className="rounded-2xl rounded-tl-none border border-slate-200 bg-white px-5 py-3.5 text-sm text-slate-700 shadow-sm leading-relaxed" dir="auto">
+                  <div className="prose prose-sm max-w-none prose-slate prose-headings:font-semibold prose-headings:text-slate-900 prose-p:leading-relaxed prose-pre:bg-slate-900 prose-pre:text-white prose-code:bg-slate-100 prose-code:text-slate-800 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:before:content-none prose-code:after:content-none">
+                    <ReactMarkdown>{result.answer}</ReactMarkdown>
+                  </div>
                 </div>
                 
                 {result.sources && result.sources.length > 0 && (
@@ -62,6 +75,14 @@ export function TestChatPanel({
                         {source.document_name}
                       </span>
                     ))}
+                  </div>
+                )}
+
+                {result.model_used && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[10px]">
+                      Model: {result.model_used}
+                    </span>
                   </div>
                 )}
               </div>
