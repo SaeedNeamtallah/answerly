@@ -13,7 +13,8 @@ test.describe("company dashboard backend bindings", () => {
 
     const authorizationByEndpoint = new Map<string, string | undefined>();
 
-    await page.route("**/projects/", async (route) => {
+    await page.route("**/projects", async (route) => {
+      if (route.request().isNavigationRequest()) return route.fallback();
       authorizationByEndpoint.set("projects", route.request().headers().authorization);
       await route.fulfill({
         json: {
@@ -29,7 +30,8 @@ test.describe("company dashboard backend bindings", () => {
       });
     });
 
-    await page.route("**/bot-integrations/", async (route) => {
+    await page.route("**/bot-integrations", async (route) => {
+      if (route.request().isNavigationRequest()) return route.fallback();
       authorizationByEndpoint.set("bots", route.request().headers().authorization);
       await route.fulfill({
         json: [
@@ -57,7 +59,14 @@ test.describe("company dashboard backend bindings", () => {
       });
     });
 
-    await page.route("**/conversations/", async (route) => {
+    await page.route("**/whatsapp-integrations", async (route) => {
+      if (route.request().isNavigationRequest()) return route.fallback();
+      authorizationByEndpoint.set("whatsapp", route.request().headers().authorization);
+      await route.fulfill({ json: [] });
+    });
+
+    await page.route("**/conversations", async (route) => {
+      if (route.request().isNavigationRequest()) return route.fallback();
       authorizationByEndpoint.set("conversations", route.request().headers().authorization);
       await route.fulfill({
         json: [
@@ -96,7 +105,7 @@ test.describe("company dashboard backend bindings", () => {
     await expect(page.getByText("Setup checklist")).toBeVisible();
     await expect(page.getByText("4 / 4 complete")).toBeVisible();
     await expect(page.getByText("Bot health")).toBeVisible();
-    await expect(page.getByText("Support Bot")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Support Bot" })).toBeVisible();
     await expect(page.getByText("@support_bot")).toBeVisible();
     await expect(page.getByText("Knowledge base readiness")).toBeVisible();
     await expect(page.getByText("Acme Knowledge")).toBeVisible();
@@ -105,6 +114,7 @@ test.describe("company dashboard backend bindings", () => {
 
     expect(authorizationByEndpoint.get("projects")).toBe("Bearer company-token");
     expect(authorizationByEndpoint.get("bots")).toBe("Bearer company-token");
+    expect(authorizationByEndpoint.get("whatsapp")).toBe("Bearer company-token");
     expect(authorizationByEndpoint.get("conversations")).toBe("Bearer company-token");
   });
 });

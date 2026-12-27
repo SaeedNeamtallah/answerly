@@ -3,18 +3,20 @@ Health Check Routes.
 API endpoints for system health monitoring.
 """
 import asyncio
+import contextlib
+import inspect
 import logging
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.celery_app import celery_app
 from backend.config import settings
-from backend.database import get_db
+from backend.database.connection import async_session_maker, get_db
 from backend.runtime_config import get_runtime_value
 from backend.services.embedding_service import EmbeddingService
 from backend.shared_config_paths import get_app_config_path, get_bot_config_path
@@ -69,7 +71,7 @@ async def _probe_tcp_endpoint(raw_url: str) -> str:
         await writer.wait_closed()
         return "connected"
     except Exception as exc:
-        logger.debug("Health probe failed for %s: %s", raw_url, exc)
+        logger.debug("Health endpoint TCP probe failed (%s)", type(exc).__name__)
         return "disconnected"
 
 
@@ -125,14 +127,76 @@ async def _probe_embedding_provider() -> str:
         return "disconnected"
 
 
-async def _build_health_response(db: AsyncSession, include_deep_checks: bool) -> dict:
-    """Build a fast readiness response and optionally run the deeper Celery worker probe."""
+def _get_db_dependency_override(request: Request | None):
+    if request is None:
+        return None
+    app = request.scope.get("app")
+    overrides = getattr(app, "dependency_overrides", None)
+    if not overrides:
+        return None
+    return overrides.get(get_db)
+
+
+async def _ping_database_session(session: AsyncSession) -> str:
     try:
-        await db.execute(text("SELECT 1"))
-        db_status = "connected"
+        await asyncio.wait_for(session.execute(text("SELECT 1")), timeout=2)
+        return "connected"
     except Exception as exc:
         logger.debug("Database health probe failed: %s", exc)
-        db_status = "disconnected"
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+        return "disconnected"
+
+
+async def _probe_database(
+    db: AsyncSession | None = None,
+    db_override=None,
+) -> str:
+    """Ping the database with a short-lived session released before external probes."""
+    if db is not None:
+        return await _ping_database_session(db)
+
+    if db_override is not None:
+        if inspect.isasyncgenfunction(db_override):
+            async with contextlib.asynccontextmanager(db_override)() as session:
+                return await _ping_database_session(session)
+        if inspect.isgeneratorfunction(db_override):
+            with contextlib.contextmanager(db_override)() as session:
+                return await _ping_database_session(session)
+        result = db_override()
+        if inspect.isawaitable(result):
+            result = await result
+        if inspect.isasyncgen(result):
+            try:
+                session = await result.__anext__()
+                status = await _ping_database_session(session)
+                try:
+                    await result.__anext__()
+                except StopAsyncIteration:
+                    pass
+                return status
+            finally:
+                await result.aclose()
+        return await _ping_database_session(result)
+
+    try:
+        async with async_session_maker() as session:
+            return await _ping_database_session(session)
+    except Exception as exc:
+        logger.debug("Database health probe failed: %s", exc)
+        return "disconnected"
+
+
+async def _build_health_response(
+    db: AsyncSession | None = None,
+    include_deep_checks: bool = False,
+    *,
+    db_override=None,
+) -> dict:
+    """Build a fast readiness response and optionally run the deeper Celery worker probe."""
+    db_status = await _probe_database(db=db, db_override=db_override)
 
     broker_status, result_backend_status, shared_config_status, vector_store_status = (
         await asyncio.gather(
@@ -160,7 +224,7 @@ async def _build_health_response(db: AsyncSession, include_deep_checks: bool) ->
             result_backend_status == "connected",
             shared_config_status == "ready",
             vector_store_status == "connected",
-            embedding_provider_health in ("connected", "skipped"),
+            not include_deep_checks or celery_worker_status == "connected",
         )
     ):
         overall_status = "unhealthy"
@@ -180,10 +244,27 @@ async def _build_health_response(db: AsyncSession, include_deep_checks: bool) ->
     }
 
 
-@router.get("/health", response_model=HealthResponse)
-async def health_check(db: AsyncSession = Depends(get_db)):
+async def health_check(
+    response: Response,
+    db: AsyncSession | None = None,
+    *,
+    request: Request | None = None,
+):
     """Fast readiness check used by UI startup and API discovery."""
-    return await _build_health_response(db, include_deep_checks=False)
+    health = await _build_health_response(
+        db=db,
+        include_deep_checks=False,
+        db_override=_get_db_dependency_override(request),
+    )
+    if health["status"] == "unhealthy":
+        response.status_code = 503
+    return health
+
+
+@router.get("/health", response_model=HealthResponse, name="health_check")
+async def _health_check_route(response: Response, request: Request):
+    """Fast readiness check used by UI startup and API discovery."""
+    return await health_check(response=response, request=request)
 
 
 @router.get("/health/live")
@@ -191,10 +272,27 @@ async def health_live():
     return {"status": "alive"}
 
 
-@router.get("/health/full", response_model=HealthResponse)
-async def health_check_full(db: AsyncSession = Depends(get_db)):
+async def health_check_full(
+    response: Response,
+    db: AsyncSession | None = None,
+    *,
+    request: Request | None = None,
+):
     """Deeper health check for internal monitoring and diagnostics."""
-    return await _build_health_response(db, include_deep_checks=True)
+    health = await _build_health_response(
+        db=db,
+        include_deep_checks=True,
+        db_override=_get_db_dependency_override(request),
+    )
+    if health["status"] == "unhealthy":
+        response.status_code = 503
+    return health
+
+
+@router.get("/health/full", response_model=HealthResponse, name="health_check_full")
+async def _health_check_full_route(response: Response, request: Request):
+    """Deeper health check for internal monitoring and diagnostics."""
+    return await health_check_full(response=response, request=request)
 
 
 @router.get("/")

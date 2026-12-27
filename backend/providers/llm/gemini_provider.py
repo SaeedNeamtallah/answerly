@@ -208,8 +208,8 @@ class GeminiProvider(LLMInterface):
             return text
             
         except Exception as e:
-            logger.error(f"Error generating text with Gemini: {str(e)}")
-            raise
+            classified = self._classify_provider_exception(e, provider=self.model_name)
+            raise classified from None
 
     async def generate_text_stream(
         self,

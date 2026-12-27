@@ -16,6 +16,7 @@ from backend.services.whatsapp_integration_service import (
     WhatsAppIntegrationService,
 )
 from backend.services.whatsapp_webhook_service import (
+    WhatsAppIntegrationUnavailable,
     WhatsAppWebhookError,
     WhatsAppWebhookService,
 )
@@ -28,7 +29,8 @@ def get_whatsapp_webhook_service() -> WhatsAppWebhookService:
 def _verify_bridge_secret(request: Request | None) -> None:
     expected_secret = (getattr(settings, "whatsapp_webhook_secret", None) or "").strip()
     if not expected_secret:
-        # Allow bypass in local dev if no secret is configured
+        if settings.environment.strip().lower() == "production":
+            raise HTTPException(status_code=503, detail="WhatsApp bridge secret is not configured")
         return
     if request is None:
         raise HTTPException(status_code=401, detail="Missing WhatsApp bridge secret")
@@ -92,6 +94,8 @@ async def whatsapp_webhook(
             integration_id=integration.id,
             update=payload,
         )
+    except WhatsAppIntegrationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except WhatsAppWebhookError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:

@@ -11,19 +11,67 @@ export interface ModelMetadata {
   badge: string;
   badgeColor: string;
   description: string;
-  isPopular?: boolean;
 }
 
 export const KNOWN_MODELS: Record<string, ModelMetadata> = {
+  // Google Gemini Models
+  "gemini-3.8-flash": {
+    id: "gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    provider: "Google Gemini",
+    badge: "Fast & Balanced",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    description: "Latest Gemini Flash model optimized for low-latency grounded RAG.",
+  },
+  "gemini-3.7-flash": {
+    id: "gemini-3.7-flash",
+    name: "Gemini 3.7 Flash",
+    provider: "Google Gemini",
+    badge: "Balanced",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    description: "Reliable multimodal Gemini Flash model for accurate document synthesis.",
+  },
+  "gemini-3.6-flash": {
+    id: "gemini-3.6-flash",
+    name: "Gemini 3.6 Flash",
+    provider: "Google Gemini",
+    badge: "Balanced",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    description: "Fast Gemini Flash model for multilingual customer support.",
+  },
+  "gemini-3.5-flash": {
+    id: "gemini-3.5-flash",
+    name: "Gemini 3.5 Flash",
+    provider: "Google Gemini",
+    badge: "Fast",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    description: "Efficient Gemini Flash model for high-volume queries.",
+  },
+  "gemini-2.5-flash": {
+    id: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+    provider: "Google Gemini",
+    badge: "Production",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    description: "Production Gemini 2.5 Flash model with strong Arabic and English comprehension.",
+  },
+  "gemini-2.5-lite-flash": {
+    id: "gemini-2.5-lite-flash",
+    name: "Gemini 2.5 Flash-Lite",
+    provider: "Google Gemini",
+    badge: "Lightweight",
+    badgeColor: "bg-sky-50 text-sky-700 border-sky-200",
+    description: "Ultra-lightweight Gemini model tuned for cost-effective responses.",
+  },
+
   // Groq Models
   "groq-gpt-oss-120b": {
     id: "groq-gpt-oss-120b",
     name: "GPT-OSS 120B",
     provider: "Groq",
-    badge: "Ultra Fast & Top Quality",
+    badge: "Ultra Fast",
     badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    description: "Flagship 120B parameter model with ultra-fast inference and deep reasoning.",
-    isPopular: true,
+    description: "Flagship 120B parameter model with ultra-fast inference and strong reasoning.",
   },
   "groq-qwen-3.8-27b": {
     id: "groq-qwen-3.8-27b",
@@ -31,7 +79,7 @@ export const KNOWN_MODELS: Record<string, ModelMetadata> = {
     provider: "Groq",
     badge: "High Reasoning",
     badgeColor: "bg-teal-50 text-teal-700 border-teal-200",
-    description: "Multilingual reasoning champion with state-of-the-art coding and math capability.",
+    description: "Multilingual reasoning model with strong structured synthesis.",
   },
   "groq-allam-2-7b": {
     id: "groq-allam-2-7b",
@@ -39,8 +87,7 @@ export const KNOWN_MODELS: Record<string, ModelMetadata> = {
     provider: "Groq",
     badge: "Arabic Specialist",
     badgeColor: "bg-green-50 text-green-700 border-green-200",
-    description: "Saudi SDAIA state-of-the-art Arabic foundation model with native dialect understanding.",
-    isPopular: true,
+    description: "Arabic-focused foundation model with strong native dialect comprehension.",
   },
   "groq-gpt-oss-20b": {
     id: "groq-gpt-oss-20b",
@@ -48,7 +95,7 @@ export const KNOWN_MODELS: Record<string, ModelMetadata> = {
     provider: "Groq",
     badge: "Lightweight",
     badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    description: "Instant token streaming optimized for real-time document search and chat.",
+    description: "Fast compact model optimized for real-time chat responses.",
   },
 
   // Cohere Models
@@ -58,16 +105,15 @@ export const KNOWN_MODELS: Record<string, ModelMetadata> = {
     provider: "Cohere",
     badge: "Enterprise RAG",
     badgeColor: "bg-amber-50 text-amber-700 border-amber-200",
-    description: "Enterprise-grade RAG model with superior hallucination resistance and citation quality.",
-    isPopular: true,
+    description: "Enterprise RAG model designed for grounded citations and hallucination resistance.",
   },
   "cohere-aya-expanse": {
     id: "cohere-aya-expanse",
     name: "C4AI Aya Expanse 32B",
     provider: "Cohere",
-    badge: "Multilingual Champion",
+    badge: "Multilingual",
     badgeColor: "bg-orange-50 text-orange-700 border-orange-200",
-    description: "Pioneering multilingual model excelling in Arabic, French, and 23 languages.",
+    description: "Multilingual model excelling in Arabic, English, and 20+ additional languages.",
   },
   "cohere-command-r7b": {
     id: "cohere-command-r7b",
@@ -75,64 +121,122 @@ export const KNOWN_MODELS: Record<string, ModelMetadata> = {
     provider: "Cohere",
     badge: "Fast & Accurate",
     badgeColor: "bg-amber-50 text-amber-700 border-amber-200",
-    description: "Compact enterprise reasoning model with low latency and precise document retrieval.",
+    description: "Compact reasoning model with low latency and precise retrieval grounding.",
   },
 
-
-  // OpenRouter Free Models
+  // OpenRouter Models
   "openrouter-free": {
     id: "openrouter-free",
     name: "OpenRouter Free Router",
     provider: "OpenRouter",
-    badge: "Free Auto-Router",
+    badge: "Auto-Router",
     badgeColor: "bg-slate-100 text-slate-700 border-slate-200",
-    description: "Dynamic router automatically selecting the best available free model with zero cost.",
-    isPopular: true,
+    description: "Dynamic OpenRouter endpoint selecting an available free-tier model.",
+  },
+  "openrouter-gemma-4-26b-a4b": {
+    id: "openrouter-gemma-4-26b-a4b",
+    name: "Gemma 4 26B",
+    provider: "OpenRouter",
+    badge: "262K Context",
+    badgeColor: "bg-cyan-50 text-cyan-700 border-cyan-200",
+    description: "Long-context Gemma model hosted via OpenRouter.",
   },
   "openrouter-minimax-m3-1": {
     id: "openrouter-minimax-m3-1",
     name: "MiniMax M3.1 Flash",
     provider: "OpenRouter",
-    badge: "Free 1M Context",
+    badge: "1M Context",
     badgeColor: "bg-cyan-50 text-cyan-700 border-cyan-200",
-    description: "Massive 1,000,000 token context window free tier model for long-document RAG.",
-    isPopular: true,
+    description: "Long-context model suited for dense document retrieval.",
   },
   "openrouter-nemotron-3-5": {
     id: "openrouter-nemotron-3-5",
     name: "Nemotron 3.5 Lightning",
     provider: "OpenRouter",
-    badge: "Free 1M Context",
+    badge: "1M Context",
     badgeColor: "bg-lime-50 text-lime-700 border-lime-200",
-    description: "NVIDIA Nemotron 3.5 Lightning high-throughput 1M context model on OpenRouter.",
+    description: "High-throughput long-context model via OpenRouter.",
+  },
+  "openrouter-gemini-2.0-flash": {
+    id: "openrouter-gemini-2.0-flash",
+    name: "Gemini 2.0 Flash (OpenRouter)",
+    provider: "OpenRouter",
+    badge: "Fast",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    description: "Gemini 2.0 Flash served through OpenRouter.",
+  },
+
+  // Cerebras Models
+  "cerebras-gpt-oss-120b": {
+    id: "cerebras-gpt-oss-120b",
+    name: "GPT-OSS 120B",
+    provider: "Cerebras",
+    badge: "Wafer-Scale Fast",
+    badgeColor: "bg-violet-50 text-violet-700 border-violet-200",
+    description: "120B model accelerated on Cerebras high-throughput inference hardware.",
+  },
+  "cerebras-qwen-3.8-27b": {
+    id: "cerebras-qwen-3.8-27b",
+    name: "Qwen 3.8 27B",
+    provider: "Cerebras",
+    badge: "Fast Reasoning",
+    badgeColor: "bg-violet-50 text-violet-700 border-violet-200",
+    description: "Multilingual Qwen model running on Cerebras inference.",
+  },
+  "cerebras-llama-3.1-8b": {
+    id: "cerebras-llama-3.1-8b",
+    name: "Llama 3.1 8B",
+    provider: "Cerebras",
+    badge: "Ultra Low Latency",
+    badgeColor: "bg-purple-50 text-purple-700 border-purple-200",
+    description: "Lightweight Llama 3.1 8B model with instant token generation.",
   },
 };
 
+function inferProviderFromId(modelId: string): { provider: string; badgeColor: string } {
+  const lower = modelId.toLowerCase();
+  if (lower.startsWith("gemini")) return { provider: "Google Gemini", badgeColor: "bg-blue-50 text-blue-700 border-blue-200" };
+  if (lower.startsWith("groq")) return { provider: "Groq", badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+  if (lower.startsWith("cohere")) return { provider: "Cohere", badgeColor: "bg-amber-50 text-amber-700 border-amber-200" };
+  if (lower.startsWith("openrouter")) return { provider: "OpenRouter", badgeColor: "bg-cyan-50 text-cyan-700 border-cyan-200" };
+  if (lower.startsWith("cerebras")) return { provider: "Cerebras", badgeColor: "bg-violet-50 text-violet-700 border-violet-200" };
+  return { provider: "Configured LLM", badgeColor: "bg-slate-100 text-slate-700 border-slate-200" };
+}
+
 export function getModelInfo(modelId: string): ModelMetadata {
-  const normalized = (modelId || "").toLowerCase();
+  const normalized = (modelId || "").trim().toLowerCase();
+  if (!normalized) {
+    return {
+      id: "",
+      name: "Default Model",
+      provider: "Server Default",
+      badge: "Default",
+      badgeColor: "bg-slate-100 text-slate-700 border-slate-200",
+      description: "Uses the platform's currently configured default LLM provider.",
+    };
+  }
   if (KNOWN_MODELS[normalized]) {
     return KNOWN_MODELS[normalized];
   }
-  // Fallback for unknown / custom models
+  const inferred = inferProviderFromId(normalized);
   return {
     id: modelId,
     name: modelId
       .split("-")
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
       .join(" "),
-    provider: "Custom LLM",
-    badge: "Model",
-    badgeColor: "bg-slate-100 text-slate-700 border-slate-200",
-    description: `Dynamic provider: ${modelId}`,
+    provider: inferred.provider,
+    badge: "Available",
+    badgeColor: inferred.badgeColor,
+    description: `Configured backend provider: ${modelId}`,
   };
 }
 
 interface ModelSelectorProps {
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
-  availableModels?: string[];
+  availableModels: string[];
   className?: string;
-  variant?: "header" | "inline";
 }
 
 export function ModelSelector({
@@ -140,26 +244,30 @@ export function ModelSelector({
   onSelectModel,
   availableModels,
   className,
-  variant = "header",
 }: ModelSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
 
-  // Filter available models or default to known list
-  const modelsList = useMemo(() => {
-    if (availableModels && availableModels.length > 0) {
-      return availableModels.map((id) => getModelInfo(id));
-    }
-    return Object.values(KNOWN_MODELS);
-  }, [availableModels]);
+  const modelsList = useMemo(
+    () => availableModels.map((id) => getModelInfo(id)),
+    [availableModels]
+  );
 
   const activeModel = useMemo(
-    () => getModelInfo(selectedModel || modelsList[0]?.id || "groq-gpt-oss-120b"),
+    () => getModelInfo(selectedModel || modelsList[0]?.id || ""),
     [selectedModel, modelsList]
   );
 
+  if (modelsList.length === 0) {
+    return (
+      <div className={cn("inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-500", className)}>
+        <Sparkles className="size-3.5 text-slate-400" />
+        <span>{selectedModel ? activeModel.name : "Server default model"}</span>
+      </div>
+    );
+  }
+
   return (
     <div className={cn("relative inline-block text-left", className)}>
-      {/* Trigger Button (ChatGPT / Gemini style) */}
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
@@ -193,33 +301,22 @@ export function ModelSelector({
         />
       </button>
 
-      {/* Floating Dropdown Menu */}
       {isOpen && (
         <>
-          {/* Backdrop click handler */}
-          <div
-            className="fixed inset-0 z-40"
-            onClick={() => setIsOpen(false)}
-          />
+          <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
 
-          <div
-            className={cn(
-              "absolute left-0 mt-2 z-50 w-84 sm:w-96 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ring-1 ring-slate-900/5 animate-in fade-in-0 zoom-in-95 duration-150"
-            )}
-          >
-            {/* Dropdown Header */}
+          <div className="absolute left-0 mt-2 z-50 w-84 sm:w-96 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ring-1 ring-slate-900/5 animate-in fade-in-0 zoom-in-95 duration-150">
             <div className="px-3 py-2 border-b border-slate-100 mb-1 flex items-center justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Model Selection</p>
-                <p className="text-xs text-slate-500 mt-0.5">Choose the model that generates answers</p>
+                <p className="text-xs text-slate-500 mt-0.5">Choose a backend-enabled model for this test</p>
               </div>
               <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
                 <Zap className="size-3" />
-                Live Swappable
+                Live
               </div>
             </div>
 
-            {/* Models List */}
             <div className="max-h-[380px] overflow-y-auto space-y-1 p-1 custom-scrollbar">
               {modelsList.map((model) => {
                 const isSelected = model.id === activeModel.id;
@@ -252,9 +349,7 @@ export function ModelSelector({
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900 truncate">
-                          {model.name}
-                        </span>
+                        <span className="text-sm font-semibold text-slate-900 truncate">{model.name}</span>
                         <span
                           className={cn(
                             "inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded-md border",
@@ -279,11 +374,10 @@ export function ModelSelector({
               })}
             </div>
 
-            {/* Dropdown Footer Tip */}
             <div className="mt-2 border-t border-slate-100 pt-2 px-3 pb-1 flex items-center justify-between text-[11px] text-slate-400">
               <span className="flex items-center gap-1">
                 <ShieldCheck className="size-3 text-slate-400" />
-                Context scoped to Knowledge Base
+                Context scoped to selected Knowledge Base
               </span>
               <span>{modelsList.length} Models Available</span>
             </div>

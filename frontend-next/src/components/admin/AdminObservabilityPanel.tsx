@@ -6,7 +6,7 @@ import { Activity, Database, ExternalLink, Gauge, MonitorDot, RefreshCw, Server 
 
 import { getAdminObservabilityDashboards, getAdminObservabilitySummary } from "@/lib/api/admin";
 import { queryKeys } from "@/lib/api/queryKeys";
-import type { AdminObservabilityDashboard, AdminObservabilityMetric } from "@/lib/types/admin";
+import type { AdminObservabilityMetric } from "@/lib/types/admin";
 import { formatNumber, titleCase } from "@/lib/utils/formatters";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -19,9 +19,17 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { LoadingState } from "@/components/shared/LoadingState";
-import { cn } from "@/lib/utils/cn";
 
 const ranges = ["1h", "6h", "24h", "7d"] as const;
+
+const METRIC_ORDER = [
+  "backend_request_rate",
+  "backend_p95_latency",
+  "backend_5xx_rate",
+  "query_failures",
+  "document_failures",
+  "celery_p95_duration",
+] as const;
 
 function formatMetricValue(metric?: AdminObservabilityMetric) {
   if (!metric || metric.value === null || metric.value === undefined || Number.isNaN(metric.value)) {
@@ -67,10 +75,6 @@ function dashboardIcon(category: string) {
   return <MonitorDot className="size-4" />;
 }
 
-function findMetric(metrics: AdminObservabilityMetric[] | undefined, key: string) {
-  return (metrics || []).find((metric) => metric.key === key);
-}
-
 export function AdminObservabilityPanel() {
   const [range, setRange] = useState<(typeof ranges)[number]>("1h");
   const [activeDashboard, setActiveDashboard] = useState<string>("");
@@ -87,13 +91,18 @@ export function AdminObservabilityPanel() {
 
   const dashboards = useMemo(() => dashboardsQuery.data || [], [dashboardsQuery.data]);
   const active = dashboards.find((dashboard) => dashboard.uid === activeDashboard) || dashboards[0];
-  const metrics = summaryQuery.data?.metrics || [];
-  const keyMetrics = [
-    findMetric(metrics, "backend_request_rate"),
-    findMetric(metrics, "backend_p95_latency"),
-    findMetric(metrics, "backend_5xx_rate"),
-    findMetric(metrics, "query_failures"),
-  ];
+
+  const orderedMetrics = useMemo(() => {
+    const rawMetrics = summaryQuery.data?.metrics || [];
+    const byKey = new Map(rawMetrics.map((metric) => [metric.key, metric]));
+    const prioritized = METRIC_ORDER.map((key) => byKey.get(key)).filter(
+      (metric): metric is AdminObservabilityMetric => Boolean(metric),
+    );
+    const remaining = rawMetrics.filter(
+      (metric) => !METRIC_ORDER.includes(metric.key as (typeof METRIC_ORDER)[number]),
+    );
+    return [...prioritized, ...remaining];
+  }, [summaryQuery.data?.metrics]);
 
   function refreshAll() {
     dashboardsQuery.refetch();
@@ -109,23 +118,40 @@ export function AdminObservabilityPanel() {
   }
 
   if (!dashboards.length) {
-    return <EmptyState title="No dashboards configured" description="No Grafana dashboards were returned by the admin observability API." />;
+    return (
+      <EmptyState
+        title="No dashboards configured"
+        description="No Grafana dashboards were returned by the admin observability API."
+      />
+    );
   }
+
+  const updatedLabel = summaryQuery.data?.generated_at
+    ? `Updated ${new Date(summaryQuery.data.generated_at).toLocaleTimeString()}`
+    : "Awaiting telemetry";
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {keyMetrics.map((metric) => (
-          <MetricCard
-            key={metric?.key || "missing"}
-            title={metric?.label || "Metric"}
-            value={formatMetricValue(metric)}
-            hint={metric?.description}
-            tone={metricTone(metric)}
-            icon={<Gauge className="size-4" />}
-          />
-        ))}
-      </div>
+      {orderedMetrics.length > 0 ? (
+        <div
+          className={
+            orderedMetrics.length <= 4
+              ? "grid gap-4 md:grid-cols-2 xl:grid-cols-4"
+              : "grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+          }
+        >
+          {orderedMetrics.map((metric, index) => (
+            <MetricCard
+              key={metric.key || `metric-${index}`}
+              title={metric.label || "Metric"}
+              value={formatMetricValue(metric)}
+              hint={metric.description}
+              tone={metricTone(metric)}
+              icon={<Gauge className="size-4" />}
+            />
+          ))}
+        </div>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
         <Card className="border-border/80 shadow-sm">
@@ -142,7 +168,12 @@ export function AdminObservabilityPanel() {
                 <Tabs value={active?.uid} onValueChange={setActiveDashboard}>
                   <TabsList className="flex-wrap">
                     {dashboards.map((dashboard) => (
-                      <TabsTrigger key={dashboard.uid} value={dashboard.uid} className="gap-1.5">
+                      <TabsTrigger
+                        key={dashboard.uid}
+                        value={dashboard.uid}
+                        aria-label={titleCase(dashboard.category)}
+                        className="gap-1.5"
+                      >
                         {dashboardIcon(dashboard.category)}
                         <span className="hidden sm:inline">{titleCase(dashboard.category)}</span>
                       </TabsTrigger>
@@ -229,7 +260,7 @@ export function AdminObservabilityPanel() {
                 <StatusBadge status={summaryQuery.data?.prometheus.status} />
               </div>
               <Badge variant="outline" className="rounded-md">
-                Updated {summaryQuery.data?.generated_at ? new Date(summaryQuery.data.generated_at).toLocaleTimeString() : "now"}
+                {updatedLabel}
               </Badge>
             </CardContent>
           </Card>
@@ -250,33 +281,6 @@ export function AdminObservabilityPanel() {
                   </div>
                   {target.last_error ? <p className="mt-2 text-xs text-destructive">{target.last_error}</p> : null}
                 </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          <Card className="border-border/80 shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-base">Dashboard Catalog</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {dashboards.map((dashboard: AdminObservabilityDashboard) => (
-                <button
-                  key={dashboard.uid}
-                  type="button"
-                  onClick={() => setActiveDashboard(dashboard.uid)}
-                  className={cn(
-                    "flex w-full items-start gap-3 rounded-lg border bg-background p-3 text-left transition-colors hover:bg-muted/60",
-                    active?.uid === dashboard.uid && "border-primary/40 bg-primary/5",
-                  )}
-                >
-                  <span className="mt-0.5 flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    {dashboardIcon(dashboard.category)}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">{dashboard.title}</span>
-                    <span className="mt-1 block text-xs text-muted-foreground">{dashboard.description}</span>
-                  </span>
-                </button>
               ))}
             </CardContent>
           </Card>

@@ -7,10 +7,11 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
-from backend.database.models import User, UserAccountStatus
+from backend.database.models import AuditLog, User, UserAccountStatus
 from backend.security.auth import require_platform_owner_access
 from backend.security.sanitization import sanitize_text
 from backend.services.auth_service import AuthService
@@ -179,3 +180,25 @@ async def admin_restore_user(
         message="User account restored successfully",
         user=_serialize_user_status(updated_user),
     )
+
+
+@router.post("/{user_id}/revoke-sessions")
+async def revoke_sessions(
+    payload: AdminBlockUserRequest,
+    user_id: int = Path(..., gt=0),
+    current_admin: User = Depends(require_platform_owner_access),
+    db: AsyncSession = Depends(get_db),
+):
+    reason = _normalize_reason(payload.reason)
+    version = await db.scalar(
+        update(User).where(User.id == user_id)
+        .values(session_version=User.session_version + 1).returning(User.session_version)
+    )
+    if version is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    db.add(AuditLog(
+        actor_id=current_admin.id, actor=current_admin.username[:64], action="revoke_sessions",
+        target_user_id=user_id, extra_metadata={"reason": reason},
+    ))
+    await db.commit()
+    return {"success": True}

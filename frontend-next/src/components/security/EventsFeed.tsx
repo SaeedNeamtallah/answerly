@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
+import { toast } from "sonner";
 import { Download, RefreshCw, Wifi } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,7 @@ import {
 } from "@/components/ui/table";
 import { securityApi } from "@/lib/api/security";
 import { getApiUrl } from "@/lib/api/client";
-import type { SecurityEvent } from "@/lib/types/security";
+import type { SecurityEvent, SecurityStreamUpdate } from "@/lib/types/security";
 import { readAccessToken } from "@/store/auth-store";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -35,23 +36,36 @@ function getSeverityColor(severity: string) {
 }
 
 export function EventsFeed() {
+  const queryClient = useQueryClient();
   const [liveEvents, setLiveEvents] = useState<SecurityEvent[]>([]);
+  const [liveHighlightIds, setLiveHighlightIds] = useState<Set<number>>(() => new Set());
   const [isLive, setIsLive] = useState(false);
 
-  const { data: initialEvents, isLoading, refetch } = useQuery({
+  const { data: initialEvents, isLoading, isError, refetch } = useQuery({
     queryKey: ["security-events", "feed"],
     queryFn: () => securityApi.getEvents(30),
     staleTime: 0,
   });
 
-  // Combine live and initial
-  const displayEvents = [
-    ...liveEvents,
-    ...(initialEvents || [])
-  ].slice(0, 50);
+  const displayEvents = useMemo(() => {
+    const byId = new Map<number, SecurityEvent>();
+    for (const event of liveEvents) {
+      byId.set(event.id, event);
+    }
+    for (const event of initialEvents || []) {
+      if (!byId.has(event.id)) {
+        byId.set(event.id, event);
+      }
+    }
+    return Array.from(byId.values())
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 50);
+  }, [liveEvents, initialEvents]);
 
   useEffect(() => {
     const abortController = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let seenInitialStream = false;
 
     async function connectSSE() {
       const token = readAccessToken();
@@ -83,60 +97,113 @@ export function EventsFeed() {
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n\n");
-          buffer = lines.pop() || "";
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() || "";
 
-          for (const block of lines) {
-            const dataLine = block.split("\n").find(line => line.startsWith("data: "));
-            if (dataLine) {
-              try {
-                const dataStr = dataLine.replace("data: ", "").trim();
-                if (dataStr === "keepalive") continue;
+          for (const block of blocks) {
+            const lines = block.split("\n");
+            let eventName = "";
+            const dataLines: string[] = [];
 
-                const event = JSON.parse(dataStr) as { type?: string; data?: SecurityEvent };
-                if (event.type === "event" && event.data) {
-                  setLiveEvents(prev => [event.data as SecurityEvent, ...prev].slice(0, 50));
-                }
-              } catch (e) {
-                console.error("SSE parse error", e);
+            for (const line of lines) {
+              if (line.startsWith(":")) continue;
+              if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trim());
               }
+            }
+
+            if (dataLines.length === 0) continue;
+            const dataStr = dataLines.join("\n");
+            if (!dataStr || dataStr === "keepalive" || dataStr === "keep-alive") continue;
+
+            try {
+              const parsed = JSON.parse(dataStr) as Partial<SecurityStreamUpdate> & {
+                type?: string;
+                data?: SecurityEvent;
+              };
+
+              if (
+                (eventName === "security-update" || Array.isArray(parsed.events)) &&
+                Array.isArray(parsed.events)
+              ) {
+                const incoming = parsed.events;
+                if (parsed.stats) {
+                  queryClient.setQueryData(["security-stats"], parsed.stats);
+                }
+                setLiveEvents((prev) => {
+                  const prevIds = new Set(prev.map((item) => item.id));
+                  if (seenInitialStream) {
+                    const newlyArrived = incoming.filter((item) => !prevIds.has(item.id)).map((item) => item.id);
+                    if (newlyArrived.length > 0) {
+                      setLiveHighlightIds((existing) => new Set([...existing, ...newlyArrived]));
+                    }
+                  }
+                  seenInitialStream = true;
+                  const merged = new Map<number, SecurityEvent>();
+                  for (const item of incoming) merged.set(item.id, item);
+                  for (const item of prev) {
+                    if (!merged.has(item.id)) merged.set(item.id, item);
+                  }
+                  return Array.from(merged.values()).slice(0, 50);
+                });
+              } else if (parsed.type === "event" && parsed.data) {
+                const singleEvent = parsed.data;
+                setLiveHighlightIds((existing) => new Set([...existing, singleEvent.id]));
+                setLiveEvents((prev) => {
+                  const filtered = prev.filter((item) => item.id !== singleEvent.id);
+                  return [singleEvent, ...filtered].slice(0, 50);
+                });
+              }
+            } catch {
+              // Ignore malformed SSE frames
             }
           }
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          console.error("SSE disconnected", err);
           setIsLive(false);
-          // Retry after 5 seconds
-          setTimeout(() => {
-            if (!abortController.signal.aborted) connectSSE();
+          retryTimer = setTimeout(() => {
+            if (!abortController.signal.aborted) {
+              void connectSSE();
+            }
           }, 5000);
         }
       }
     }
 
-    connectSSE();
+    void connectSSE();
 
     return () => {
       abortController.abort();
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+      }
     };
-  }, []);
+  }, [queryClient]);
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const token = readAccessToken();
-
-    fetch(getApiUrl("/security/events/export"), {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then(res => res.blob())
-      .then(blob => {
-        const a = document.createElement('a');
-        a.href = window.URL.createObjectURL(blob);
-        a.download = `security-events-${format(new Date(), 'yyyyMMdd_HHmmss')}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+    try {
+      const res = await fetch(getApiUrl("/security/events/export"), {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
+      if (!res.ok) {
+        throw new Error(`Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = `security-events-${format(new Date(), "yyyyMMdd_HHmmss")}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to export security events");
+    }
   };
 
   return (
@@ -145,15 +212,21 @@ export function EventsFeed() {
         <div className="flex items-center gap-4">
           <h2 className="text-lg font-semibold tracking-tight">Security Events Feed</h2>
           {isLive ? (
-            <Badge variant="outline" className="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 gap-1.5 font-medium animate-in fade-in">
+            <Badge
+              variant="outline"
+              className="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 gap-1.5 font-medium animate-in fade-in"
+            >
               <span className="relative flex size-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full size-2 bg-emerald-500"></span>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full size-2 bg-emerald-500" />
               </span>
               Live
             </Badge>
           ) : (
-            <Badge variant="outline" className="bg-slate-500/10 text-slate-500 border-slate-500/20 gap-1.5 font-medium">
+            <Badge
+              variant="outline"
+              className="bg-slate-500/10 text-slate-500 border-slate-500/20 gap-1.5 font-medium"
+            >
               <Wifi className="size-3" />
               Reconnecting...
             </Badge>
@@ -164,12 +237,18 @@ export function EventsFeed() {
             <RefreshCw className="mr-2 size-3.5" />
             Refresh
           </Button>
-          <Button variant="outline" size="sm" onClick={handleExport} className="h-8">
+          <Button variant="outline" size="sm" onClick={() => void handleExport()} className="h-8">
             <Download className="mr-2 size-3.5" />
             Export CSV
           </Button>
         </div>
       </div>
+
+      {isError ? (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+          Failed to load security events.
+        </div>
+      ) : null}
 
       <div className="rounded-md border shadow-sm bg-card overflow-hidden">
         <Table>
@@ -200,13 +279,16 @@ export function EventsFeed() {
                 </TableCell>
               </TableRow>
             ) : (
-              displayEvents.map((event, idx) => {
-                // Determine if this is a newly arrived live event
-                const isNew = liveEvents.some(e => e.id === event.id);
+              displayEvents.map((event) => {
+                const isNew = liveHighlightIds.has(event.id);
                 return (
                   <TableRow
                     key={event.id}
-                    className={isNew ? "bg-indigo-50/50 dark:bg-indigo-900/10 transition-colors duration-1000" : ""}
+                    className={
+                      isNew
+                        ? "bg-indigo-50/50 dark:bg-indigo-900/10 transition-colors duration-1000"
+                        : ""
+                    }
                   >
                     <TableCell className="text-sm font-medium whitespace-nowrap text-muted-foreground">
                       {format(new Date(event.timestamp), "MMM d, HH:mm:ss")}
@@ -216,7 +298,9 @@ export function EventsFeed() {
                         {event.event_type}
                       </Badge>
                       {event.is_simulation && (
-                        <Badge variant="secondary" className="ml-2 text-[10px]">SIM</Badge>
+                        <Badge variant="secondary" className="ml-2 text-[10px]">
+                          SIM
+                        </Badge>
                       )}
                     </TableCell>
                     <TableCell>

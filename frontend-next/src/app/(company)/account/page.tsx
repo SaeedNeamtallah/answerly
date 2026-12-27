@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -10,6 +11,7 @@ import { Building2, Globe2, ShieldCheck, UserRound } from "lucide-react";
 import { changePassword, getMe } from "@/lib/api/auth";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { queryKeys } from "@/lib/api/queryKeys";
+import { clearAuthSession } from "@/store/auth-store";
 
 import { PageHeader } from "@/components/layout/PageHeader";
 import { FormSection } from "@/components/shared/FormSection";
@@ -22,9 +24,9 @@ import { Input } from "@/components/ui/input";
 
 const schema = z
   .object({
-    current_password: z.string().min(1),
-    new_password: z.string().min(8),
-    confirm_new_password: z.string().min(8),
+    current_password: z.string().min(1, "Current password is required"),
+    new_password: z.string().min(8, "New password must be at least 8 characters"),
+    confirm_new_password: z.string().min(8, "Please confirm your new password"),
   })
   .refine((value) => value.new_password === value.confirm_new_password, {
     path: ["confirm_new_password"],
@@ -34,6 +36,7 @@ const schema = z
 type FormValues = z.infer<typeof schema>;
 
 export default function AccountPage() {
+  const router = useRouter();
   const meQuery = useQuery({
     queryKey: queryKeys.me,
     queryFn: getMe,
@@ -50,8 +53,10 @@ export default function AccountPage() {
   const mutation = useMutation({
     mutationFn: changePassword,
     onSuccess: () => {
-      toast.success("Password updated");
+      toast.success("Password changed. Please sign in again.");
       form.reset();
+      clearAuthSession();
+      router.replace("/login");
     },
     onError: (error) => {
       toast.error(getApiErrorMessage(error, "Failed to update password"));
@@ -70,7 +75,11 @@ export default function AccountPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Account" title={user.username} description="Profile fields remain read-only unless the backend exposes update endpoints." />
+      <PageHeader
+        eyebrow="Account"
+        title={user.username}
+        description="Manage your account credentials and view workspace identity details."
+      />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard title="Username" value={user.username} icon={<UserRound className="size-4" />} tone="info" />
         <MetricCard title="Role" value={user.role} icon={<ShieldCheck className="size-4" />} tone="default" />

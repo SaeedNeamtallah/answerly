@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.44.1.10279",
-      "templateHash": "7915922360816934984"
+      "version": "0.49.2.45890",
+      "templateHash": "9083021298840475518"
     }
   },
   "parameters": {
@@ -71,6 +71,25 @@
         "description": "PostgreSQL administrator username."
       }
     },
+    "postgresHighAvailability": {
+      "type": "string",
+      "defaultValue": "Disabled",
+      "allowedValues": [
+        "Disabled",
+        "SameZone",
+        "ZoneRedundant"
+      ],
+      "metadata": {
+        "description": "Enable PostgreSQL HA only in an eligible region and approved capacity tier."
+      }
+    },
+    "postgresHaSku": {
+      "type": "string",
+      "defaultValue": "Standard_D2s_v3",
+      "metadata": {
+        "description": "General Purpose SKU used when PostgreSQL HA is enabled."
+      }
+    },
     "postgresAdminPassword": {
       "type": "securestring",
       "metadata": {
@@ -107,6 +126,24 @@
         "description": "Cohere API key used by the default production embedding provider."
       }
     },
+    "brevoApiKey": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Brevo API key used by the default production SMTP provider."
+      }
+    },
+    "geminiApiKey": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Gemini API key used by the Gemini provider."
+      }
+    },
+    "googleClientId": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Google Client ID for OAuth."
+      }
+    },
     "platformOwnerUsername": {
       "type": "string",
       "defaultValue": "",
@@ -126,6 +163,34 @@
       "defaultValue": "cohere",
       "metadata": {
         "description": "Default embedding provider for production runtime config/env."
+      }
+    },
+    "llmFallbackProvider": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Explicit fallback model for transient LLM failure. Set with an approved provider and credentials."
+      }
+    },
+    "llmEconomyProvider": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Preferred model when the request does not explicitly select one."
+      }
+    },
+    "whatsappWebhookSecret": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional shared secret for a separately deployed WhatsApp bridge."
+      }
+    },
+    "whatsappBridgeUrl": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Private endpoint of a separately deployed WhatsApp bridge."
       }
     },
     "answerMaxTokens": {
@@ -153,8 +218,9 @@
   "variables": {
     "normalizedPrefix": "[toLower(replace(parameters('namePrefix'), '_', '-'))]",
     "uniqueSuffix": "[uniqueString(resourceGroup().id, variables('normalizedPrefix'))]",
+    "placeholderApi": "[equals(parameters('apiImage'), 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest')]",
     "apiHostName": "[format('api.{0}', parameters('rootDomain'))]",
-    "webHostName": "[format('app.{0}', parameters('rootDomain'))]",
+    "webHostName": "[parameters('rootDomain')]",
     "acrName": "[take(toLower(replace(format('{0}{1}acr', variables('normalizedPrefix'), variables('uniqueSuffix')), '-', '')), 50)]",
     "storageName": "[take(toLower(replace(format('{0}{1}st', variables('normalizedPrefix'), variables('uniqueSuffix')), '-', '')), 24)]",
     "environmentName": "[format('{0}-aca-env', variables('normalizedPrefix'))]",
@@ -173,132 +239,7 @@
     "effectivePublicWebOrigin": "[if(empty(parameters('publicWebOrigin')), variables('defaultWebOrigin'), parameters('publicWebOrigin'))]",
     "corsOrigins": "[format('[\"{0}\"]', variables('effectivePublicWebOrigin'))]",
     "publicWebhookBaseUrl": "[variables('effectivePublicApiBaseUrl')]",
-    "commonBackendEnv": [
-      {
-        "name": "ENVIRONMENT",
-        "value": "production"
-      },
-      {
-        "name": "DATABASE_URL",
-        "secretRef": "database-url"
-      },
-      {
-        "name": "CELERY_BROKER_URL",
-        "secretRef": "celery-broker-url"
-      },
-      {
-        "name": "CELERY_RESULT_BACKEND",
-        "secretRef": "celery-result-backend"
-      },
-      {
-        "name": "AUTH_JWT_SECRET_KEY",
-        "secretRef": "auth-jwt-secret-key"
-      },
-      {
-        "name": "AUTH_ADMIN_PASSWORD",
-        "secretRef": "auth-admin-password"
-      },
-      {
-        "name": "BOT_TOKEN_ENCRYPTION_KEY",
-        "secretRef": "bot-token-encryption-key"
-      },
-      {
-        "name": "GROQ_API_KEY",
-        "secretRef": "groq-api-key"
-      },
-      {
-        "name": "COHERE_API_KEY",
-        "secretRef": "cohere-api-key"
-      },
-      {
-        "name": "LLM_PROVIDER",
-        "value": "[parameters('llmProvider')]"
-      },
-      {
-        "name": "EMBEDDING_PROVIDER",
-        "value": "[parameters('embeddingProvider')]"
-      },
-      {
-        "name": "VECTOR_DB_PROVIDER",
-        "value": "pgvector"
-      },
-      {
-        "name": "PUBLIC_WEBHOOK_BASE_URL",
-        "value": "[variables('publicWebhookBaseUrl')]"
-      },
-      {
-        "name": "TELEGRAM_WEBHOOK_REQUIRE_SECRET_HEADER",
-        "value": "true"
-      },
-      {
-        "name": "TELEGRAM_RATE_LIMIT_REDIS_URL",
-        "secretRef": "celery-result-backend"
-      },
-      {
-        "name": "CORS_ORIGINS",
-        "value": "[variables('corsOrigins')]"
-      },
-      {
-        "name": "ANSWER_MAX_TOKENS",
-        "value": "[string(parameters('answerMaxTokens'))]"
-      },
-      {
-        "name": "RAGMIND_SHARED_CONFIG_DIR",
-        "value": "/app/uploads/config"
-      },
-      {
-        "name": "UPLOAD_DIR",
-        "value": "/app/uploads"
-      },
-      {
-        "name": "PLATFORM_OWNER_USERNAME",
-        "value": "[parameters('platformOwnerUsername')]"
-      },
-      {
-        "name": "TELEGRAM_OUTBOX_POLL_INTERVAL_SECONDS",
-        "value": "2"
-      },
-      {
-        "name": "TELEGRAM_OUTBOX_MAX_DELIVERY_ATTEMPTS",
-        "value": "3"
-      },
-      {
-        "name": "TELEGRAM_OUTBOX_CLAIM_TIMEOUT_SECONDS",
-        "value": "120"
-      },
-      {
-        "name": "TELEGRAM_OUTBOX_RETRY_BASE_SECONDS",
-        "value": "30"
-      },
-      {
-        "name": "TELEGRAM_OUTBOX_RETRY_MAX_SECONDS",
-        "value": "900"
-      },
-      {
-        "name": "TELEGRAM_RAW_PAYLOAD_CLEANUP_INTERVAL_SECONDS",
-        "value": "21600"
-      },
-      {
-        "name": "TELEGRAM_REPLY_GENERATION_CLAIM_TIMEOUT_SECONDS",
-        "value": "600"
-      },
-      {
-        "name": "PROMETHEUS_BASE_URL",
-        "value": ""
-      },
-      {
-        "name": "GRAFANA_PUBLIC_URL",
-        "value": ""
-      },
-      {
-        "name": "GRAFANA_INTERNAL_URL",
-        "value": ""
-      },
-      {
-        "name": "GRAFANA_EMBED_ENABLED",
-        "value": "false"
-      }
-    ]
+    "commonBackendEnv": "[concat(createArray(createObject('name', 'ENVIRONMENT', 'value', 'production'), createObject('name', 'LLM_FALLBACK_PROVIDER', 'value', parameters('llmFallbackProvider')), createObject('name', 'LLM_ECONOMY_PROVIDER', 'value', parameters('llmEconomyProvider')), createObject('name', 'DATABASE_URL', 'secretRef', 'database-url'), createObject('name', 'CELERY_BROKER_URL', 'secretRef', 'celery-broker-url'), createObject('name', 'CELERY_RESULT_BACKEND', 'secretRef', 'celery-result-backend'), createObject('name', 'AUTH_JWT_SECRET_KEY', 'secretRef', 'auth-jwt-secret-key'), createObject('name', 'AUTH_ADMIN_PASSWORD', 'secretRef', 'auth-admin-password'), createObject('name', 'BOT_TOKEN_ENCRYPTION_KEY', 'secretRef', 'bot-token-encryption-key'), createObject('name', 'GROQ_API_KEY', 'secretRef', 'groq-api-key'), createObject('name', 'COHERE_API_KEY', 'secretRef', 'cohere-api-key'), createObject('name', 'GOOGLE_CLIENT_ID', 'secretRef', 'google-client-id'), createObject('name', 'BREVO_API_KEY', 'secretRef', 'brevo-api-key'), createObject('name', 'GEMINI_API_KEY', 'secretRef', 'gemini-api-key'), createObject('name', 'LLM_PROVIDER', 'value', parameters('llmProvider')), createObject('name', 'EMBEDDING_PROVIDER', 'value', parameters('embeddingProvider')), createObject('name', 'VECTOR_DB_PROVIDER', 'value', 'pgvector'), createObject('name', 'PUBLIC_WEBHOOK_BASE_URL', 'value', variables('publicWebhookBaseUrl')), createObject('name', 'TELEGRAM_WEBHOOK_REQUIRE_SECRET_HEADER', 'value', 'true'), createObject('name', 'TELEGRAM_RATE_LIMIT_REDIS_URL', 'secretRef', 'celery-result-backend'), createObject('name', 'CORS_ORIGINS', 'value', variables('corsOrigins')), createObject('name', 'ANSWER_MAX_TOKENS', 'value', string(parameters('answerMaxTokens'))), createObject('name', 'RAGMIND_SHARED_CONFIG_DIR', 'value', '/app/uploads/config'), createObject('name', 'UPLOAD_DIR', 'value', '/app/uploads'), createObject('name', 'PLATFORM_OWNER_USERNAME', 'value', parameters('platformOwnerUsername')), createObject('name', 'TELEGRAM_OUTBOX_POLL_INTERVAL_SECONDS', 'value', '2'), createObject('name', 'TELEGRAM_OUTBOX_MAX_DELIVERY_ATTEMPTS', 'value', '3'), createObject('name', 'TELEGRAM_OUTBOX_CLAIM_TIMEOUT_SECONDS', 'value', '120'), createObject('name', 'TELEGRAM_OUTBOX_RETRY_BASE_SECONDS', 'value', '30'), createObject('name', 'TELEGRAM_OUTBOX_RETRY_MAX_SECONDS', 'value', '900'), createObject('name', 'TELEGRAM_RAW_PAYLOAD_CLEANUP_INTERVAL_SECONDS', 'value', '21600'), createObject('name', 'TELEGRAM_REPLY_GENERATION_CLAIM_TIMEOUT_SECONDS', 'value', '600'), createObject('name', 'PROMETHEUS_BASE_URL', 'value', ''), createObject('name', 'GRAFANA_PUBLIC_URL', 'value', ''), createObject('name', 'GRAFANA_INTERNAL_URL', 'value', ''), createObject('name', 'GRAFANA_EMBED_ENABLED', 'value', 'false')), if(empty(parameters('whatsappWebhookSecret')), createArray(), createArray(createObject('name', 'WHATSAPP_WEBHOOK_SECRET', 'secretRef', 'whatsapp-webhook-secret'))), if(empty(parameters('whatsappBridgeUrl')), createArray(), createArray(createObject('name', 'WHATSAPP_BRIDGE_URL', 'value', parameters('whatsappBridgeUrl')))))]"
   },
   "resources": [
     {
@@ -364,8 +305,8 @@
       "name": "[variables('postgresName')]",
       "location": "[parameters('location')]",
       "sku": {
-        "name": "Standard_B1ms",
-        "tier": "Burstable"
+        "name": "[if(equals(parameters('postgresHighAvailability'), 'Disabled'), 'Standard_B1ms', parameters('postgresHaSku'))]",
+        "tier": "[if(equals(parameters('postgresHighAvailability'), 'Disabled'), 'Burstable', 'GeneralPurpose')]"
       },
       "properties": {
         "version": "16",
@@ -379,7 +320,7 @@
           "geoRedundantBackup": "Enabled"
         },
         "highAvailability": {
-          "mode": "Disabled"
+          "mode": "[parameters('postgresHighAvailability')]"
         },
         "network": {
           "publicNetworkAccess": "Enabled"
@@ -423,34 +364,39 @@
       ]
     },
     {
-      "type": "Microsoft.Cache/redisEnterprise",
-      "apiVersion": "2025-07-01",
+      "type": "Microsoft.App/containerApps",
+      "apiVersion": "2024-03-01",
       "name": "[variables('redisName')]",
-      "location": "[parameters('redisLocation')]",
-      "sku": {
-        "name": "Balanced_B0"
-      },
+      "location": "[parameters('location')]",
       "properties": {
-        "encryption": {},
-        "highAvailability": "Disabled",
-        "minimumTlsVersion": "1.2",
-        "publicNetworkAccess": "Enabled"
-      }
-    },
-    {
-      "type": "Microsoft.Cache/redisEnterprise/databases",
-      "apiVersion": "2025-07-01",
-      "name": "[format('{0}/{1}', variables('redisName'), 'default')]",
-      "properties": {
-        "accessKeysAuthentication": "Enabled",
-        "clientProtocol": "Encrypted",
-        "clusteringPolicy": "NoCluster",
-        "evictionPolicy": "VolatileLRU",
-        "modules": [],
-        "port": 10000
+        "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]",
+        "configuration": {
+          "activeRevisionsMode": "Single",
+          "ingress": {
+            "external": false,
+            "targetPort": 6379,
+            "transport": "tcp"
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "redis",
+              "image": "redis:7-alpine",
+              "resources": {
+                "cpu": "[json('0.25')]",
+                "memory": "0.5Gi"
+              }
+            }
+          ],
+          "scale": {
+            "minReplicas": 1,
+            "maxReplicas": 1
+          }
+        }
       },
       "dependsOn": [
-        "[resourceId('Microsoft.Cache/redisEnterprise', variables('redisName'))]"
+        "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]"
       ]
     },
     {
@@ -498,44 +444,7 @@
         "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]",
         "configuration": {
           "activeRevisionsMode": "Single",
-          "secrets": [
-            {
-              "name": "acr-password",
-              "value": "[listCredentials(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').passwords[0].value]"
-            },
-            {
-              "name": "database-url",
-              "value": "[format('postgresql+asyncpg://{0}:{1}@{2}:5432/{3}?ssl=require', parameters('postgresAdminLogin'), uriComponent(parameters('postgresAdminPassword')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('postgresName')), '2023-12-01-preview').fullyQualifiedDomainName, variables('postgresDatabaseName'))]"
-            },
-            {
-              "name": "celery-broker-url",
-              "value": "[format('rediss://:{0}@{1}:{2}/0?ssl_cert_reqs=required', uriComponent(listKeys(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').primaryKey), reference(resourceId('Microsoft.Cache/redisEnterprise', variables('redisName')), '2025-07-01').hostName, reference(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').port)]"
-            },
-            {
-              "name": "celery-result-backend",
-              "value": "[format('rediss://:{0}@{1}:{2}/0?ssl_cert_reqs=required', uriComponent(listKeys(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').primaryKey), reference(resourceId('Microsoft.Cache/redisEnterprise', variables('redisName')), '2025-07-01').hostName, reference(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').port)]"
-            },
-            {
-              "name": "auth-jwt-secret-key",
-              "value": "[parameters('authJwtSecretKey')]"
-            },
-            {
-              "name": "auth-admin-password",
-              "value": "[parameters('authAdminPassword')]"
-            },
-            {
-              "name": "bot-token-encryption-key",
-              "value": "[parameters('botTokenEncryptionKey')]"
-            },
-            {
-              "name": "groq-api-key",
-              "value": "[parameters('groqApiKey')]"
-            },
-            {
-              "name": "cohere-api-key",
-              "value": "[parameters('cohereApiKey')]"
-            }
-          ],
+          "secrets": "[concat(createArray(createObject('name', 'acr-password', 'value', listCredentials(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').passwords[0].value), createObject('name', 'database-url', 'value', format('postgresql+asyncpg://{0}:{1}@{2}:5432/{3}?ssl=require', parameters('postgresAdminLogin'), uriComponent(parameters('postgresAdminPassword')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('postgresName')), '2023-12-01-preview').fullyQualifiedDomainName, variables('postgresDatabaseName'))), createObject('name', 'celery-broker-url', 'value', format('redis://{0}:6379/0', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)), createObject('name', 'celery-result-backend', 'value', format('redis://{0}:6379/0', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)), createObject('name', 'auth-jwt-secret-key', 'value', parameters('authJwtSecretKey')), createObject('name', 'auth-admin-password', 'value', parameters('authAdminPassword')), createObject('name', 'bot-token-encryption-key', 'value', parameters('botTokenEncryptionKey')), createObject('name', 'groq-api-key', 'value', parameters('groqApiKey')), createObject('name', 'cohere-api-key', 'value', parameters('cohereApiKey')), createObject('name', 'google-client-id', 'value', parameters('googleClientId')), createObject('name', 'brevo-api-key', 'value', parameters('brevoApiKey')), createObject('name', 'gemini-api-key', 'value', parameters('geminiApiKey'))), if(empty(parameters('whatsappWebhookSecret')), createArray(), createArray(createObject('name', 'whatsapp-webhook-secret', 'value', parameters('whatsappWebhookSecret')))))]",
           "registries": [
             {
               "server": "[reference(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').loginServer]",
@@ -545,7 +454,7 @@
           ],
           "ingress": {
             "external": true,
-            "targetPort": 8000,
+            "targetPort": "[if(variables('placeholderApi'), 80, 8000)]",
             "transport": "auto",
             "allowInsecure": false
           }
@@ -556,6 +465,7 @@
               "name": "api",
               "image": "[parameters('apiImage')]",
               "env": "[variables('commonBackendEnv')]",
+              "probes": "[if(variables('placeholderApi'), createArray(), createArray(createObject('type', 'Startup', 'httpGet', createObject('path', '/health/live', 'port', 8000), 'periodSeconds', 5, 'failureThreshold', 36), createObject('type', 'Liveness', 'httpGet', createObject('path', '/health/live', 'port', 8000), 'periodSeconds', 15), createObject('type', 'Readiness', 'httpGet', createObject('path', '/health', 'port', 8000), 'periodSeconds', 10, 'timeoutSeconds', 6)))]",
               "resources": {
                 "cpu": "[json('0.5')]",
                 "memory": "1Gi"
@@ -587,8 +497,7 @@
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('postgresName'), 'AllowAzureServices')]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('postgresName'), variables('postgresDatabaseName'))]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('postgresName'), 'azure.extensions')]",
-        "[resourceId('Microsoft.Cache/redisEnterprise', variables('redisName'))]",
-        "[resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default')]",
+        "[resourceId('Microsoft.App/containerApps', variables('redisName'))]",
         "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
         "[resourceId('Microsoft.App/managedEnvironments/storages', variables('environmentName'), 'uploads')]"
       ]
@@ -602,44 +511,7 @@
         "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]",
         "configuration": {
           "activeRevisionsMode": "Single",
-          "secrets": [
-            {
-              "name": "acr-password",
-              "value": "[listCredentials(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').passwords[0].value]"
-            },
-            {
-              "name": "database-url",
-              "value": "[format('postgresql+asyncpg://{0}:{1}@{2}:5432/{3}?ssl=require', parameters('postgresAdminLogin'), uriComponent(parameters('postgresAdminPassword')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('postgresName')), '2023-12-01-preview').fullyQualifiedDomainName, variables('postgresDatabaseName'))]"
-            },
-            {
-              "name": "celery-broker-url",
-              "value": "[format('rediss://:{0}@{1}:{2}/0?ssl_cert_reqs=required', uriComponent(listKeys(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').primaryKey), reference(resourceId('Microsoft.Cache/redisEnterprise', variables('redisName')), '2025-07-01').hostName, reference(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').port)]"
-            },
-            {
-              "name": "celery-result-backend",
-              "value": "[format('rediss://:{0}@{1}:{2}/0?ssl_cert_reqs=required', uriComponent(listKeys(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').primaryKey), reference(resourceId('Microsoft.Cache/redisEnterprise', variables('redisName')), '2025-07-01').hostName, reference(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').port)]"
-            },
-            {
-              "name": "auth-jwt-secret-key",
-              "value": "[parameters('authJwtSecretKey')]"
-            },
-            {
-              "name": "auth-admin-password",
-              "value": "[parameters('authAdminPassword')]"
-            },
-            {
-              "name": "bot-token-encryption-key",
-              "value": "[parameters('botTokenEncryptionKey')]"
-            },
-            {
-              "name": "groq-api-key",
-              "value": "[parameters('groqApiKey')]"
-            },
-            {
-              "name": "cohere-api-key",
-              "value": "[parameters('cohereApiKey')]"
-            }
-          ],
+          "secrets": "[concat(createArray(createObject('name', 'acr-password', 'value', listCredentials(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').passwords[0].value), createObject('name', 'database-url', 'value', format('postgresql+asyncpg://{0}:{1}@{2}:5432/{3}?ssl=require', parameters('postgresAdminLogin'), uriComponent(parameters('postgresAdminPassword')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('postgresName')), '2023-12-01-preview').fullyQualifiedDomainName, variables('postgresDatabaseName'))), createObject('name', 'celery-broker-url', 'value', format('redis://{0}:6379/0', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)), createObject('name', 'celery-result-backend', 'value', format('redis://{0}:6379/0', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)), createObject('name', 'auth-jwt-secret-key', 'value', parameters('authJwtSecretKey')), createObject('name', 'auth-admin-password', 'value', parameters('authAdminPassword')), createObject('name', 'bot-token-encryption-key', 'value', parameters('botTokenEncryptionKey')), createObject('name', 'groq-api-key', 'value', parameters('groqApiKey')), createObject('name', 'cohere-api-key', 'value', parameters('cohereApiKey')), createObject('name', 'google-client-id', 'value', parameters('googleClientId')), createObject('name', 'brevo-api-key', 'value', parameters('brevoApiKey')), createObject('name', 'gemini-api-key', 'value', parameters('geminiApiKey'))), if(empty(parameters('whatsappWebhookSecret')), createArray(), createArray(createObject('name', 'whatsapp-webhook-secret', 'value', parameters('whatsappWebhookSecret')))))]",
           "registries": [
             {
               "server": "[reference(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').loginServer]",
@@ -676,6 +548,24 @@
             }
           ],
           "scale": {
+            "copy": [
+              {
+                "name": "rules",
+                "count": "[length(createArray('default', 'file_processing'))]",
+                "input": {
+                  "name": "[replace(createArray('default', 'file_processing')[copyIndex('rules')], '_', '-')]",
+                  "custom": {
+                    "type": "redis",
+                    "metadata": {
+                      "address": "[format('{0}:6379', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)]",
+                      "databaseIndex": "0",
+                      "listName": "[createArray('default', 'file_processing')[copyIndex('rules')]]",
+                      "listLength": "20"
+                    }
+                  }
+                }
+              }
+            ],
             "minReplicas": 1,
             "maxReplicas": "[parameters('workerMaxReplicas')]"
           },
@@ -694,8 +584,7 @@
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('postgresName'), 'AllowAzureServices')]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('postgresName'), variables('postgresDatabaseName'))]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('postgresName'), 'azure.extensions')]",
-        "[resourceId('Microsoft.Cache/redisEnterprise', variables('redisName'))]",
-        "[resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default')]",
+        "[resourceId('Microsoft.App/containerApps', variables('redisName'))]",
         "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
         "[resourceId('Microsoft.App/managedEnvironments/storages', variables('environmentName'), 'uploads')]"
       ]
@@ -709,44 +598,7 @@
         "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]",
         "configuration": {
           "activeRevisionsMode": "Single",
-          "secrets": [
-            {
-              "name": "acr-password",
-              "value": "[listCredentials(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').passwords[0].value]"
-            },
-            {
-              "name": "database-url",
-              "value": "[format('postgresql+asyncpg://{0}:{1}@{2}:5432/{3}?ssl=require', parameters('postgresAdminLogin'), uriComponent(parameters('postgresAdminPassword')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('postgresName')), '2023-12-01-preview').fullyQualifiedDomainName, variables('postgresDatabaseName'))]"
-            },
-            {
-              "name": "celery-broker-url",
-              "value": "[format('rediss://:{0}@{1}:{2}/0?ssl_cert_reqs=required', uriComponent(listKeys(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').primaryKey), reference(resourceId('Microsoft.Cache/redisEnterprise', variables('redisName')), '2025-07-01').hostName, reference(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').port)]"
-            },
-            {
-              "name": "celery-result-backend",
-              "value": "[format('rediss://:{0}@{1}:{2}/0?ssl_cert_reqs=required', uriComponent(listKeys(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').primaryKey), reference(resourceId('Microsoft.Cache/redisEnterprise', variables('redisName')), '2025-07-01').hostName, reference(resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default'), '2025-07-01').port)]"
-            },
-            {
-              "name": "auth-jwt-secret-key",
-              "value": "[parameters('authJwtSecretKey')]"
-            },
-            {
-              "name": "auth-admin-password",
-              "value": "[parameters('authAdminPassword')]"
-            },
-            {
-              "name": "bot-token-encryption-key",
-              "value": "[parameters('botTokenEncryptionKey')]"
-            },
-            {
-              "name": "groq-api-key",
-              "value": "[parameters('groqApiKey')]"
-            },
-            {
-              "name": "cohere-api-key",
-              "value": "[parameters('cohereApiKey')]"
-            }
-          ],
+          "secrets": "[concat(createArray(createObject('name', 'acr-password', 'value', listCredentials(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').passwords[0].value), createObject('name', 'database-url', 'value', format('postgresql+asyncpg://{0}:{1}@{2}:5432/{3}?ssl=require', parameters('postgresAdminLogin'), uriComponent(parameters('postgresAdminPassword')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('postgresName')), '2023-12-01-preview').fullyQualifiedDomainName, variables('postgresDatabaseName'))), createObject('name', 'celery-broker-url', 'value', format('redis://{0}:6379/0', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)), createObject('name', 'celery-result-backend', 'value', format('redis://{0}:6379/0', reference(resourceId('Microsoft.App/containerApps', variables('redisName')), '2024-03-01').configuration.ingress.fqdn)), createObject('name', 'auth-jwt-secret-key', 'value', parameters('authJwtSecretKey')), createObject('name', 'auth-admin-password', 'value', parameters('authAdminPassword')), createObject('name', 'bot-token-encryption-key', 'value', parameters('botTokenEncryptionKey')), createObject('name', 'groq-api-key', 'value', parameters('groqApiKey')), createObject('name', 'cohere-api-key', 'value', parameters('cohereApiKey')), createObject('name', 'google-client-id', 'value', parameters('googleClientId')), createObject('name', 'brevo-api-key', 'value', parameters('brevoApiKey')), createObject('name', 'gemini-api-key', 'value', parameters('geminiApiKey'))), if(empty(parameters('whatsappWebhookSecret')), createArray(), createArray(createObject('name', 'whatsapp-webhook-secret', 'value', parameters('whatsappWebhookSecret')))))]",
           "registries": [
             {
               "server": "[reference(resourceId('Microsoft.ContainerRegistry/registries', variables('acrName')), '2023-07-01').loginServer]",
@@ -800,8 +652,7 @@
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('postgresName'), 'AllowAzureServices')]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('postgresName'), variables('postgresDatabaseName'))]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('postgresName'), 'azure.extensions')]",
-        "[resourceId('Microsoft.Cache/redisEnterprise', variables('redisName'))]",
-        "[resourceId('Microsoft.Cache/redisEnterprise/databases', variables('redisName'), 'default')]",
+        "[resourceId('Microsoft.App/containerApps', variables('redisName'))]",
         "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
         "[resourceId('Microsoft.App/managedEnvironments/storages', variables('environmentName'), 'uploads')]"
       ]

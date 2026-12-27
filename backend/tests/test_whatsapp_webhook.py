@@ -1,13 +1,14 @@
 """Regression tests for WhatsApp webhook handling and idempotency."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from backend.database.models import WhatsAppIntegration, ConversationMessage
+from backend.database.models import Conversation, ConversationMessage, WhatsAppIntegration
 from backend.services.whatsapp_webhook_service import WhatsAppWebhookService
-from backend.routes import whatsapp_webhook
+from backend.routes import whatsapp_integrations, whatsapp_webhook
 
 class _FakeScalarResult:
     def __init__(self, value):
@@ -21,6 +22,7 @@ class _FakeDb:
         self.execute_result = execute_result
         self.adds = []
         self.commits = 0
+        self.customer_blocked = False
 
     async def get(self, model, ident):
         if model.__name__ == "WhatsAppIntegration":
@@ -35,7 +37,7 @@ class _FakeDb:
         stmt_str = str(stmt).lower()
         if "whatsapp_customers" in stmt_str:
             from backend.database.models import WhatsAppCustomer
-            return _FakeScalarResult(WhatsAppCustomer(id=1))
+            return _FakeScalarResult(WhatsAppCustomer(id=1, is_blocked=self.customer_blocked))
         if "conversations" in stmt_str:
             from backend.database.models import Conversation
             return _FakeScalarResult(Conversation(id=1))
@@ -48,6 +50,24 @@ class _FakeDb:
         self.commits += 1
 
 class WhatsAppWebhookTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disconnected_integration_returns_retryable_callback_response(self):
+        integration = WhatsAppIntegration(id=1, status="disconnected", security_paused=False)
+        db = SimpleNamespace(get=AsyncMock(return_value=integration))
+        request = SimpleNamespace(json=AsyncMock(return_value={"text": "hello"}))
+        with (
+            patch.object(whatsapp_webhook, "_verify_bridge_secret"),
+            patch.object(
+                whatsapp_webhook.WhatsAppIntegrationService,
+                "get_integration_by_session_id",
+                new=AsyncMock(return_value=integration),
+            ),
+            self.assertRaises(HTTPException) as raised,
+        ):
+            await whatsapp_webhook.whatsapp_webhook(
+                session_id="session-id", request=request, db=db, service=WhatsAppWebhookService(),
+            )
+        self.assertEqual(raised.exception.status_code, 503)
+
     async def test_webhook_idempotency_ignores_duplicate_message_id(self):
         # If the database already has a message with this telegram_message_id (which we map from whatsapp messageId),
         # the service should return Early without adding a new message or invoking Celery.
@@ -72,6 +92,18 @@ class WhatsAppWebhookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len([x for x in db.adds if isinstance(x, ConversationMessage)]), 0)
             mock_enqueue.assert_not_called()
 
+    async def test_blocked_whatsapp_customer_cannot_create_a_new_conversation(self):
+        db = _FakeDb()
+        db.customer_blocked = True
+        service = WhatsAppWebhookService()
+        with patch.object(service, "_enqueue_reply_generation") as enqueue:
+            response = await service.handle_update(db, integration_id=1, update={
+                "remoteJid": "1234567890@s.whatsapp.net", "text": "hello", "messageId": "new",
+            })
+        self.assertEqual(response["reason"], "customer_blocked")
+        self.assertFalse(any(isinstance(item, (Conversation, ConversationMessage)) for item in db.adds))
+        enqueue.assert_not_called()
+
     async def test_whatsapp_group_jid_is_ignored(self):
         db = _FakeDb()
         service = WhatsAppWebhookService()
@@ -84,6 +116,15 @@ class WhatsAppWebhookTests(unittest.IsolatedAsyncioTestCase):
         }
         result = await service.handle_update(db, integration_id=1, update=update)
         self.assertEqual(result, {"ok": True, "ignored": True, "reason": "group_messages_disabled"})
+
+    async def test_bridge_headers_fail_closed_in_production_without_secret(self):
+        with (
+            patch.object(whatsapp_integrations.settings, "environment", "production"),
+            patch.object(whatsapp_integrations.settings, "whatsapp_webhook_secret", ""),
+            self.assertRaises(HTTPException) as raised,
+        ):
+            whatsapp_integrations._bridge_headers()
+        self.assertEqual(raised.exception.status_code, 503)
 
 
 if __name__ == "__main__":

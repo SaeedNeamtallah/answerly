@@ -134,6 +134,9 @@ async def _index_project(task_instance, project_id: int, do_reset: bool):
                 # )
                 raise ValueError(f"Project not found: {project_id}")
 
+            if do_reset and project.active_knowledge_release_id is not None:
+                raise ValueError("Reset indexing is unavailable for a project with a published knowledge release")
+
             # 2) Get all chunks for project
             chunk_stmt = (
                 select(Chunk)
@@ -173,6 +176,14 @@ async def _index_project(task_instance, project_id: int, do_reset: bool):
                 raise ValueError(f"No embeddings generated for project: {project_id}")
 
             dimension = len(embeddings[0]) if embeddings else 0
+
+            if do_reset:
+                latest_project = await db.scalar(
+                    select(Project).where(Project.id == project_id)
+                    .with_for_update().execution_options(populate_existing=True)
+                )
+                if latest_project is None or latest_project.active_knowledge_release_id is not None:
+                    raise ValueError("Reset indexing is unavailable for a project with a published knowledge release")
 
             await vector_db.create_collection(
                 collection_name=collection_name,

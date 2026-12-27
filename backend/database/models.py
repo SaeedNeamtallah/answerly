@@ -7,10 +7,10 @@ from enum import Enum as PyEnum
 from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Float, JSON, LargeBinary, Index, Boolean, Enum as SAEnum
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
+from sqlalchemy.sql import func, text as sql_text
 from pgvector.sqlalchemy import Vector
 from datetime import datetime
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 import uuid
 
 
@@ -57,6 +57,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(150), nullable=False, unique=True, index=True)
     email = Column(String(255), unique=True, index=True, nullable=True)
+    session_version = Column(Integer, nullable=False, default=0, server_default="0")
     hashed_password = Column(String(255), nullable=True)  # nullable for OAuth users
 
     # OAuth Fields
@@ -106,6 +107,7 @@ class Project(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    active_knowledge_release_id = Column(Integer, nullable=True)
     name = Column(String(255), nullable=False, index=True)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -123,6 +125,17 @@ class Project(Base):
 
     def __repr__(self):
         return f"<Project(id={self.id}, owner_id={self.owner_id}, name='{self.name}')>"
+
+
+class KnowledgeRelease(Base):
+    """Immutable set of published asset IDs for one project."""
+
+    __tablename__ = "knowledge_releases"
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    asset_ids = Column(JSONB, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class Asset(Base):
@@ -213,6 +226,8 @@ class BotIntegration(Base):
     webhook_url = Column(String(1000), nullable=True)
     status = Column(String(32), nullable=False, default="active", server_default="active", index=True)
     show_sources_to_customer = Column(Boolean, nullable=False, default=False, server_default="false")
+    security_paused = Column(Boolean, nullable=False, default=False, server_default="false")
+    review_required = Column(Boolean, nullable=False, default=False, server_default="false")
     human_handoff_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
     fallback_message = Column(Text, nullable=True)
     system_prompt = Column(Text, nullable=True)
@@ -283,6 +298,8 @@ class WhatsAppIntegration(Base):
     session_id = Column(String(120), nullable=False, unique=True, index=True)
     status = Column(String(32), nullable=False, default="pending", server_default="pending", index=True)
     show_sources_to_customer = Column(Boolean, nullable=False, default=False, server_default="false")
+    security_paused = Column(Boolean, nullable=False, default=False, server_default="false")
+    review_required = Column(Boolean, nullable=False, default=False, server_default="false")
     human_handoff_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
     fallback_message = Column(Text, nullable=True)
     system_prompt = Column(Text, nullable=True)
@@ -315,6 +332,7 @@ class WhatsAppCustomer(Base):
     whatsapp_integration_id = Column(Integer, ForeignKey("whatsapp_integrations.id", ondelete="CASCADE"), nullable=False, index=True)
     phone_number = Column(String(64), nullable=False, index=True)
     name = Column(String(120), nullable=True)
+    is_blocked = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
@@ -389,6 +407,7 @@ class ConversationMessage(Base):
     telegram_update_id = Column(String(64), nullable=True, index=True)
     telegram_message_id = Column(String(64), nullable=True, index=True)
     whatsapp_message_id = Column(String(128), nullable=True, index=True)
+    operator_request_key = Column(String(128), nullable=True)
     answer_sources_json = Column(JSON, nullable=True)
     retrieval_metadata_json = Column(JSON, nullable=True)
     raw_payload_json = Column(JSON, nullable=True)
@@ -422,8 +441,20 @@ class ConversationMessage(Base):
         Index("ix_conversation_messages_conversation_created", "conversation_id", "created_at"),
         Index("ix_conversation_messages_update_unique", "bot_integration_id", "telegram_update_id", unique=True),
         Index("ix_conversation_messages_message_unique", "bot_integration_id", "telegram_customer_id", "telegram_message_id", unique=True),
+        Index(
+            "uq_whatsapp_customer_message", "whatsapp_integration_id", "whatsapp_customer_id",
+            "whatsapp_message_id", unique=True, postgresql_where=sql_text("sender_type = 'customer'"),
+        ),
+        Index("uq_conversation_operator_request", "conversation_id", "agent_user_id", "operator_request_key", unique=True),
         Index("ix_conversation_messages_owner_sender", "owner_id", "sender_type"),
         Index("ix_conversation_messages_delivery_next_attempt_at", "delivery_next_attempt_at"),
+        Index(
+            "ix_conversation_reply_recovery",
+            "id",
+            postgresql_where=sql_text(
+                "sender_type = 'customer' AND retrieval_metadata_json ->> 'reply_generation_status' IN ('queued', 'processing')"
+            ),
+        ),
     )
 
     def __repr__(self):

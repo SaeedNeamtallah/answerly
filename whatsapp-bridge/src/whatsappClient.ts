@@ -11,7 +11,9 @@ import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import fs from 'fs';
 import path from 'path';
+import { InboundQueue, PermanentCallbackError } from './inboundQueue';
 
+const bridgeSecret = (process.env.WHATSAPP_WEBHOOK_SECRET || '').trim();
 const logger = pino({ level: 'info' });
 const sessionsDir = process.env.WHATSAPP_SESSION_DIR || path.join(process.cwd(), 'sessions');
 const backendUrl = (process.env.BACKEND_URL || 'http://backend:8000').replace(/\/+$/, '');
@@ -20,8 +22,32 @@ const maxReconnectAttempts = parsePositiveInt(process.env.WHATSAPP_RECONNECT_MAX
 const maxQrAttempts = parsePositiveInt(process.env.WHATSAPP_QR_MAX_ATTEMPTS, 3);
 const qrTtlMs = parsePositiveInt(process.env.WHATSAPP_QR_TTL_MS, 10 * 60 * 1000);
 
-if (!fs.existsSync(sessionsDir)) {
-  fs.mkdirSync(sessionsDir, { recursive: true });
+const inboundQueue = new InboundQueue(
+  path.join(sessionsDir, '.inbound-queue'),
+  async ({ sessionId, message }) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bridgeSecret) headers['X-WhatsApp-Bridge-Secret'] = bridgeSecret;
+    const response = await fetch(`${backendUrl}/whatsapp/webhook/${sessionId}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(message),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.status === 400 || response.status === 404) {
+      throw new PermanentCallbackError(`Backend rejected callback with HTTP ${response.status}`);
+    }
+    if (!response.ok) throw new Error(`Backend returned HTTP ${response.status}`);
+    const acknowledgement = await response.json();
+    if (acknowledgement?.ok !== true && acknowledgement?.success !== true) {
+      throw new Error('Backend did not acknowledge the callback');
+    }
+  },
+  (event) => logger.warn(event),
+);
+
+export function startInboundDelivery() {
+  void inboundQueue.drain();
+  setInterval(() => void inboundQueue.drain(), 1000).unref();
 }
 
 type SessionStatus = 'initializing' | 'qr_ready' | 'connected' | 'disconnected' | 'expired' | 'error';
@@ -46,8 +72,16 @@ function parsePositiveInt(value: string | undefined, fallback: number) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
+export function validSessionId(sessionId: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId);
+}
+
 function sessionPathFor(sessionId: string) {
-  return path.join(sessionsDir, sessionId);
+  if (!validSessionId(sessionId)) throw new Error('Invalid session ID');
+  const target = path.join(sessionsDir, sessionId);
+  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) throw new Error('Invalid session directory');
+  return target;
 }
 
 async function reportSessionStatus(sessionId: string, status: SessionStatus, lastError?: string | null) {
@@ -56,11 +90,13 @@ async function reportSessionStatus(sessionId: string, status: SessionStatus, las
     if (bridgeSecret) {
       headers['X-WhatsApp-Bridge-Secret'] = bridgeSecret;
     }
-    await fetch(`${backendUrl}/whatsapp/webhook/${sessionId}/status`, {
+    const response = await fetch(`${backendUrl}/whatsapp/webhook/${sessionId}/status`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ status, last_error: lastError || null }),
+      signal: AbortSignal.timeout(5000),
     });
+    if (!response.ok) throw new Error('Status callback rejected');
   } catch (err) {
     logger.warn({ err, sessionId, status }, 'Failed to report WhatsApp session status to backend');
   }
@@ -227,7 +263,7 @@ async function startSession(sessionId: string, reconnectAttempts = 0) {
 
   sock.ev.on('creds.update', saveCreds);
 
-  sock.ev.on('messages.upsert', async (m) => {
+  sock.ev.on('messages.upsert', (m) => {
     if (m.type !== 'notify') return;
     for (const msg of m.messages) {
       if (!msg.message || msg.key.fromMe) continue;
@@ -236,32 +272,19 @@ async function startSession(sessionId: string, reconnectAttempts = 0) {
       if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid.includes('@broadcast') || remoteJid.endsWith('@newsletter')) {
         continue;
       }
-      const pushName = msg.pushName;
+      const pushName = msg.pushName?.trim() || undefined;
       const text = msg.message.conversation || msg.message.extendedTextMessage?.text;
       if (!text) continue;
 
-      console.log(`Received WhatsApp message from ${pushName} (${remoteJid}): ${text}`);
-
+      const messageId = msg.key.id;
+      if (!messageId) continue;
       try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (bridgeSecret) {
-          headers['X-WhatsApp-Bridge-Secret'] = bridgeSecret;
-        }
-        await fetch(`${backendUrl}/whatsapp/webhook/${sessionId}`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            remoteJid,
-            pushName,
-            text,
-            messageId: msg.key.id,
-            timestamp: msg.messageTimestamp,
-          }),
-        });
-      } catch (err) {
-        console.error('Failed to forward message to backend webhook:', err);
+        inboundQueue.enqueue(sessionId, { remoteJid, pushName, text, messageId });
+      } catch {
+        logger.error({ sessionId }, 'Unable to persist inbound WhatsApp message');
       }
     }
+    void inboundQueue.drain();
   });
 
   return sessionData;
@@ -277,7 +300,7 @@ export const restoreExistingSessions = async (): Promise<void> => {
   if (!fs.existsSync(sessionsDir)) return;
   const entries = fs.readdirSync(sessionsDir, { withFileTypes: true });
   const sessionIds = entries
-    .filter((e) => e.isDirectory())
+    .filter((e) => e.isDirectory() && validSessionId(e.name))
     .map((e) => e.name);
 
   if (sessionIds.length === 0) {
@@ -311,8 +334,11 @@ export const deleteSession = (sessionId: string) => {
     sessions.delete(sessionId);
   }
   cleanupSessionFiles(sessionId);
+  void inboundQueue.purgeSession(sessionId);
   void reportSessionStatus(sessionId, 'disconnected', 'Session deleted');
 };
+
+export class BridgeNotReadyError extends Error {}
 
 const waitForSessionConnected = async (sessionId: string, timeoutMs = 15000): Promise<boolean> => {
   const start = Date.now();
@@ -349,12 +375,12 @@ export const sendMessage = async (sessionId: string, jid: string, text: string) 
   // If initializing, wait for it to connect
   if (session && session.status === 'initializing') {
     logger.info({ sessionId }, 'Session is initializing; waiting for connection before sending');
-    await waitForSessionConnected(sessionId, 15000);
+    await waitForSessionConnected(sessionId, 7000);
     session = sessions.get(sessionId);
   }
 
   if (!session || session.status !== 'connected') {
-    throw new Error(`Session ${sessionId} is not connected (status: ${session?.status ?? 'not_found'})`);
+    throw new BridgeNotReadyError(`Session ${sessionId} is not connected (status: ${session?.status ?? 'not_found'})`);
   }
 
   // Ensure jid has the correct suffix
@@ -363,5 +389,6 @@ export const sendMessage = async (sessionId: string, jid: string, text: string) 
     logger.warn({ sessionId, remoteJid }, 'Blocked attempt to send message to group/broadcast');
     throw new Error(`Sending messages to WhatsApp groups is disabled (${remoteJid})`);
   }
-  await session.sock.sendMessage(remoteJid, { text });
+  const message = await session.sock.sendMessage(remoteJid, { text });
+  return message?.key.id ?? null;
 };

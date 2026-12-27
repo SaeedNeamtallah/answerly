@@ -1,9 +1,9 @@
 import { apiRequest } from "./client";
-import type { Incident, SecurityEvent } from "@/lib/types/security";
+import type { Incident, IncidentDetails } from "@/lib/types/security";
 
-export interface IncidentDetails extends Incident {
-  events: SecurityEvent[];
-}
+export type { IncidentDetails };
+
+export type IncidentActionType = "block_user" | "suspend_user" | "reactivate_user" | "ignore";
 
 export const incidentsApi = {
   getIncidents: (params?: { status?: string; severity?: string; false_positive?: boolean }) => {
@@ -20,10 +20,13 @@ export const incidentsApi = {
     apiRequest<IncidentDetails>(`/incidents/${id}`),
 
   assignIncident: (id: number) =>
-    apiRequest<Incident>(`/incidents/${id}/assign`, { method: "POST" }),
+    apiRequest<{ id: number; assigned_to?: number | null; assigned_to_username?: string | null; status: string }>(
+      `/incidents/${id}/assign`,
+      { method: "POST" },
+    ),
 
   updateNotes: (id: number, notes: string) =>
-    apiRequest<Incident>(`/incidents/${id}/notes`, {
+    apiRequest<IncidentDetails>(`/incidents/${id}/notes`, {
       method: "PATCH",
       body: JSON.stringify({ notes }),
     }),
@@ -35,20 +38,14 @@ export const incidentsApi = {
     }),
 
   markFalsePositive: (id: number, is_false_positive: boolean) =>
-    apiRequest<Incident>(`/incidents/${id}/false-positive`, {
+    apiRequest<IncidentDetails>(`/incidents/${id}/false-positive`, {
       method: "PATCH",
       body: JSON.stringify({ is_false_positive }),
     }),
 
-  reopenIncident: (id: number) =>
-    apiRequest<Incident>(`/incidents/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status: "OPEN" }),
-    }),
-
-  takeAction: (id: number, action_type: string, metadata?: Record<string, unknown>) =>
-    apiRequest<Incident>(`/incidents/${id}/action`, {
+  takeAction: (id: number, action_type: IncidentActionType, metadata?: Record<string, unknown>) =>
+    apiRequest<IncidentDetails>(`/incidents/${id}/action`, {
       method: "POST",
-      body: JSON.stringify({ action_type, metadata }),
+      body: JSON.stringify({ action_type, metadata: metadata || {} }),
     }),
 };

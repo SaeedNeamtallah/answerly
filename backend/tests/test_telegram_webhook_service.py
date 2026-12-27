@@ -150,6 +150,23 @@ class TelegramWebhookServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+    async def test_committed_reply_intent_survives_unavailable_broker(self):
+        conversation_service = FakeConversationService()
+        service = TelegramWebhookService(
+            integration_service=object(), conversation_service=conversation_service,
+            query_service=object(), crypto_service=object(), telegram_api=object(),
+        )
+        db = FakeDB()
+        integration = BotIntegration(id=1, owner_id=2, project_id=3, status="active")
+        with patch.object(service, "_enqueue_reply_generation", side_effect=ConnectionError):
+            response = await service._handle_update_for_integration(
+                db, integration=integration,
+                update={"update_id": 1, "message": {"message_id": 1, "text": "hello", "chat": {"id": 2}}},
+            )
+        self.assertEqual(db.commits, 1)
+        self.assertTrue(response["reply_queued"])
+        self.assertEqual(conversation_service.saved_messages[0]["retrieval_metadata"]["reply_generation_status"], "queued")
+
     async def test_group_update_is_ignored_when_group_type(self):
         service = TelegramWebhookService(
             integration_service=object(),
@@ -191,6 +208,33 @@ class TelegramWebhookServiceTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(result, {"ok": True, "ignored": True, "reason": "group_messages_disabled"})
+
+    async def test_blocked_telegram_customer_is_ignored_before_conversation_creation(self):
+        conversation_service = FakeConversationService()
+        conversation_service.customer.is_blocked = True
+
+        async def fail_create(*_args, **_kwargs):
+            raise AssertionError("get_or_create_conversation should not be called for blocked customer")
+
+        conversation_service.get_or_create_conversation = fail_create
+        service = TelegramWebhookService(
+            integration_service=object(),
+            conversation_service=conversation_service,
+            query_service=object(),
+            crypto_service=object(),
+            telegram_api=object(),
+        )
+        integration = BotIntegration(id=1, owner_id=2, project_id=3, status="active")
+        db = FakeDB()
+        with patch.object(service, "_enqueue_reply_generation") as enqueue:
+            result = await service._handle_update_for_integration(
+                db=db,
+                integration=integration,
+                update={"update_id": 5, "message": {"message_id": 6, "text": "hello", "chat": {"id": 10}}},
+            )
+        self.assertEqual(result, {"ok": True, "ignored": True, "reason": "customer_blocked"})
+        self.assertEqual(db.commits, 1)
+        enqueue.assert_not_called()
 
 
 if __name__ == "__main__":

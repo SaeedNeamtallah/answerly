@@ -2,7 +2,8 @@
 
 import dynamic from "next/dynamic";
 
-import { BotIntegration } from "@/lib/types/bot";
+import type { WhatsAppIntegration } from "@/lib/api/whatsappIntegrations";
+import type { BotIntegration } from "@/lib/types/bot";
 
 import { LoadingState } from "@/components/shared/LoadingState";
 
@@ -11,6 +12,12 @@ const BotHealthPanelContent = dynamic(
   { ssr: false, loading: () => <LoadingState label="Loading bot health..." /> }
 );
 
-export function BotHealthPanel({ bots }: { bots: BotIntegration[] }) {
-  return <BotHealthPanelContent bots={bots} />;
+export function BotHealthPanel({
+  bots,
+  whatsappBots = [],
+}: {
+  bots: BotIntegration[];
+  whatsappBots?: WhatsAppIntegration[];
+}) {
+  return <BotHealthPanelContent bots={bots} whatsappBots={whatsappBots} />;
 }

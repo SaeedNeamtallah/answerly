@@ -43,7 +43,7 @@ def get_document_controller() -> DocumentController:
 class QueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(..., min_length=1)
+    query: str = Field(..., min_length=1, max_length=4000)
     top_k: Optional[int] = Field(default=None, ge=1, le=20)
     language: str = Field(default="ar", pattern="^(ar|en)$")
     asset_id: Optional[int] = None

@@ -10,6 +10,8 @@ COPY src/ ./src/
 
 RUN npm run build
 
+ENV NODE_ENV=production
+
 EXPOSE 3002
 
 CMD ["npm", "start"]

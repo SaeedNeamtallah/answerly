@@ -12,12 +12,20 @@ import httpx
 from backend.database import get_db
 from backend.database.models import WhatsAppIntegration, User
 from backend.security.auth import require_company_dashboard_access
+from backend.services.integration_policy_service import IntegrationPolicy, set_integration_policy
 from backend.services.whatsapp_integration_service import WhatsAppIntegrationError, WhatsAppIntegrationService
 from backend.config import settings
 from backend.runtime_config import get_runtime_value
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/whatsapp-integrations", tags=["WhatsApp Integrations"])
+
+def _bridge_headers() -> dict[str, str]:
+    secret = settings.whatsapp_webhook_secret.strip()
+    if not secret and settings.environment.strip().lower() == "production":
+        raise HTTPException(status_code=503, detail="WhatsApp bridge secret is not configured")
+    return {"X-WhatsApp-Bridge-Secret": secret} if secret else {}
+
 
 def _get_bridge_url() -> str:
     url = get_runtime_value("whatsapp_bridge_url", getattr(settings, "whatsapp_bridge_url", "http://127.0.0.1:3002"))
@@ -48,6 +56,8 @@ class WhatsAppIntegrationUpdate(BaseModel):
     system_prompt: Optional[str] = Field(None, max_length=4000)
 
 class WhatsAppIntegrationResponse(BaseModel):
+    security_paused: bool = False
+    review_required: bool = False
     id: int
     owner_id: int
     project_id: int
@@ -65,6 +75,8 @@ class WhatsAppIntegrationResponse(BaseModel):
 
 def _serialize_integration(integration: WhatsAppIntegration) -> WhatsAppIntegrationResponse:
     return WhatsAppIntegrationResponse(
+        security_paused=bool(getattr(integration, "security_paused", False)),
+        review_required=bool(getattr(integration, "review_required", False)),
         id=int(integration.id),
         owner_id=int(integration.owner_id),
         project_id=int(integration.project_id),
@@ -184,7 +196,7 @@ async def delete_whatsapp_integration(
         bridge_url = _get_bridge_url()
         async with httpx.AsyncClient(timeout=10.0) as client:
             try:
-                await client.delete(f"{bridge_url}/api/sessions/{integration.session_id}")
+                await client.delete(f"{bridge_url}/api/sessions/{integration.session_id}", headers=_bridge_headers())
             except Exception as bridge_exc:
                 logger.warning(f"Could not delete session on bridge ({bridge_url}): {bridge_exc}")
 
@@ -211,7 +223,7 @@ async def connect_whatsapp_session(
     bridge_url = _get_bridge_url()
     async with httpx.AsyncClient(timeout=15.0) as client:
         try:
-            res = await client.post(f"{bridge_url}/api/sessions/{integration.session_id}")
+            res = await client.post(f"{bridge_url}/api/sessions/{integration.session_id}", headers=_bridge_headers())
             res.raise_for_status()
             return {"success": True}
         except httpx.HTTPError as e:
@@ -242,7 +254,7 @@ async def get_whatsapp_session_status(
     bridge_url = _get_bridge_url()
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
-            res = await client.get(f"{bridge_url}/api/sessions/{integration.session_id}/status")
+            res = await client.get(f"{bridge_url}/api/sessions/{integration.session_id}/status", headers=_bridge_headers())
             res.raise_for_status()
             payload = res.json()
             bridge_status = str(payload.get("status") or "unknown").lower()
@@ -261,3 +273,12 @@ async def get_whatsapp_session_status(
         except httpx.HTTPError as e:
             logger.error(f"Error checking session status on bridge: {e}")
             return {"status": integration.status, "last_error": integration.last_error}
+
+
+@router.put("/{integration_id}/policy", response_model=WhatsAppIntegrationResponse)
+async def update_policy(
+    integration_id: int, payload: IntegrationPolicy,
+    current_user: User = Depends(require_company_dashboard_access), db: AsyncSession = Depends(get_db),
+):
+    integration = await set_integration_policy(db, WhatsAppIntegration, current_user, integration_id, payload)
+    return _serialize_integration(integration)

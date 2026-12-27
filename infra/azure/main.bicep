@@ -27,6 +27,13 @@ param webImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:la
 @description('PostgreSQL administrator username.')
 param postgresAdminLogin string = 'ragmindadmin'
 
+@allowed(['Disabled', 'SameZone', 'ZoneRedundant'])
+@description('Enable PostgreSQL HA only in an eligible region and approved capacity tier.')
+param postgresHighAvailability string = 'Disabled'
+
+@description('General Purpose SKU used when PostgreSQL HA is enabled.')
+param postgresHaSku string = 'Standard_D2s_v3'
+
 @secure()
 @description('PostgreSQL administrator password.')
 param postgresAdminPassword string
@@ -72,6 +79,19 @@ param llmProvider string = 'groq-llama-3.3-70b-versatile'
 @description('Default embedding provider for production runtime config/env.')
 param embeddingProvider string = 'cohere'
 
+@description('Explicit fallback model for transient LLM failure. Set with an approved provider and credentials.')
+param llmFallbackProvider string = ''
+
+@description('Preferred model when the request does not explicitly select one.')
+param llmEconomyProvider string = ''
+
+@secure()
+@description('Optional shared secret for a separately deployed WhatsApp bridge.')
+param whatsappWebhookSecret string = ''
+
+@description('Private endpoint of a separately deployed WhatsApp bridge.')
+param whatsappBridgeUrl string = ''
+
 @description('Default answer max token cap.')
 param answerMaxTokens int = 1024
 
@@ -83,6 +103,7 @@ param workerMaxReplicas int = 3
 
 var normalizedPrefix = toLower(replace(namePrefix, '_', '-'))
 var uniqueSuffix = uniqueString(resourceGroup().id, normalizedPrefix)
+var placeholderApi = apiImage == 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 var apiHostName = 'api.${rootDomain}'
 var webHostName = rootDomain
 var acrName = take(toLower(replace('${normalizedPrefix}${uniqueSuffix}acr', '-', '')), 50)
@@ -157,8 +178,8 @@ resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2023-12-01-preview'
   name: postgresName
   location: location
   sku: {
-    name: 'Standard_B1ms'
-    tier: 'Burstable'
+    name: postgresHighAvailability == 'Disabled' ? 'Standard_B1ms' : postgresHaSku
+    tier: postgresHighAvailability == 'Disabled' ? 'Burstable' : 'GeneralPurpose'
   }
   properties: {
     version: '16'
@@ -171,9 +192,8 @@ resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2023-12-01-preview'
       backupRetentionDays: 7
       geoRedundantBackup: 'Enabled'
     }
-    // Consider enabling 'ZoneRedundant' high availability for production workloads
     highAvailability: {
-      mode: 'Disabled'
+      mode: postgresHighAvailability
     }
     network: {
       // TODO: Switch to 'Disabled' and use VNet integration or Private Endpoints for production
@@ -276,7 +296,7 @@ var redisCeleryUrl = 'redis://${redisApp.properties.configuration.ingress.fqdn}:
 var corsOrigins = '["${effectivePublicWebOrigin}"]'
 var publicWebhookBaseUrl = effectivePublicApiBaseUrl
 
-var backendSecrets = [
+var backendSecrets = concat([
   {
     name: 'acr-password'
     value: acrCredentials.passwords[0].value
@@ -325,12 +345,25 @@ var backendSecrets = [
     name: 'gemini-api-key'
     value: geminiApiKey
   }
-]
+], empty(whatsappWebhookSecret) ? [] : [
+  {
+    name: 'whatsapp-webhook-secret'
+    value: whatsappWebhookSecret
+  }
+])
 
-var commonBackendEnv = [
+var commonBackendEnv = concat([
   {
     name: 'ENVIRONMENT'
     value: 'production'
+  }
+  {
+    name: 'LLM_FALLBACK_PROVIDER'
+    value: llmFallbackProvider
+  }
+  {
+    name: 'LLM_ECONOMY_PROVIDER'
+    value: llmEconomyProvider
   }
   {
     name: 'DATABASE_URL'
@@ -464,7 +497,17 @@ var commonBackendEnv = [
     name: 'GRAFANA_EMBED_ENABLED'
     value: 'false'
   }
-]
+], empty(whatsappWebhookSecret) ? [] : [
+  {
+    name: 'WHATSAPP_WEBHOOK_SECRET'
+    secretRef: 'whatsapp-webhook-secret'
+  }
+], empty(whatsappBridgeUrl) ? [] : [
+  {
+    name: 'WHATSAPP_BRIDGE_URL'
+    value: whatsappBridgeUrl
+  }
+])
 
 resource apiApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: apiAppName
@@ -483,7 +526,7 @@ resource apiApp 'Microsoft.App/containerApps@2024-03-01' = {
       ]
       ingress: {
         external: true
-        targetPort: 8000
+        targetPort: placeholderApi ? 80 : 8000
         transport: 'auto'
         allowInsecure: false
       }
@@ -494,6 +537,25 @@ resource apiApp 'Microsoft.App/containerApps@2024-03-01' = {
           name: 'api'
           image: apiImage
           env: commonBackendEnv
+          probes: placeholderApi ? [] : [
+            {
+              type: 'Startup'
+              httpGet: { path: '/health/live', port: 8000 }
+              periodSeconds: 5
+              failureThreshold: 36
+            }
+            {
+              type: 'Liveness'
+              httpGet: { path: '/health/live', port: 8000 }
+              periodSeconds: 15
+            }
+            {
+              type: 'Readiness'
+              httpGet: { path: '/health', port: 8000 }
+              periodSeconds: 10
+              timeoutSeconds: 6
+            }
+          ]
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -573,6 +635,18 @@ resource workerApp 'Microsoft.App/containerApps@2024-03-01' = {
       scale: {
         minReplicas: 1
         maxReplicas: workerMaxReplicas
+        rules: [for queueName in ['default', 'file_processing']: {
+          name: replace(queueName, '_', '-')
+          custom: {
+            type: 'redis'
+            metadata: {
+              address: '${redisApp.properties.configuration.ingress.fqdn}:6379'
+              databaseIndex: '0'
+              listName: queueName
+              listLength: '20'
+            }
+          }
+        }]
       }
       volumes: [
         {

@@ -486,6 +486,7 @@ class AuthService:
             raise SignupValidationError("New password must be different from current password")
 
         user.hashed_password = self._hash_password(sanitized_new_password)
+        user.session_version = User.session_version + 1
         db.add(user)
 
         try:

@@ -1,13 +1,13 @@
 "use client";
 
-import { ReactNode } from "react";
-import { Shield } from "lucide-react";
+import { type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 
 import { RoleGuard } from "@/components/layout/RoleGuard";
-import { Sidebar, adminNav, companyNav } from "@/components/layout/Sidebar";
+import { Sidebar, getNavigationItems } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
+import { canAccessAdmin } from "@/lib/auth/permissions";
 import { useAuthStore } from "@/store/auth-store";
-import { canAccessSecurityCenter } from "@/lib/auth/permissions";
 
 export function AppShell({
   variant,
@@ -16,26 +16,20 @@ export function AppShell({
   variant: "company" | "admin";
   children: ReactNode;
 }) {
+  const pathname = usePathname();
   const currentUser = useAuthStore((state) => state.currentUser);
-  let items = variant === "admin" ? adminNav : companyNav;
-
-  if (variant === "company" && canAccessSecurityCenter(currentUser)) {
-    // Insert after Dashboard or at the end
-    const hasSecurity = items.some(item => item.href === "/security");
-    if (!hasSecurity) {
-      items = [
-        ...items,
-        { href: "/security", label: "Security Center", icon: Shield },
-      ];
-    }
-  }
+  const effectiveVariant: "company" | "admin" =
+    variant === "company" && pathname.startsWith("/security") && canAccessAdmin(currentUser)
+      ? "admin"
+      : variant;
+  const items = getNavigationItems(effectiveVariant, currentUser);
 
   return (
     <RoleGuard variant={variant}>
       <div className="flex min-h-screen bg-background" suppressHydrationWarning>
         <Sidebar items={items} />
         <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-          <Topbar variant={variant} />
+          <Topbar variant={effectiveVariant} items={items} />
           <main className="flex-1 px-4 py-5 md:px-6 xl:px-7">{children}</main>
         </div>
       </div>

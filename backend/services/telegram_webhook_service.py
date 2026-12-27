@@ -1,6 +1,7 @@
 """Webhook orchestration for database-backed Telegram bot integrations."""
 from __future__ import annotations
 
+import logging
 import time
 from collections import defaultdict, deque
 from typing import Any
@@ -19,6 +20,9 @@ try:
     import redis.asyncio as redis_async
 except Exception:  # pragma: no cover - redis is an optional runtime dependency for fallback behavior
     redis_async = None
+
+
+logger = logging.getLogger(__name__)
 
 
 class TelegramWebhookError(ValueError):
@@ -167,7 +171,7 @@ class TelegramWebhookService:
     def _enqueue_reply_generation(customer_message_id: int) -> None:
         from backend.tasks.telegram_query import generate_bot_reply_task
 
-        generate_bot_reply_task.delay(int(customer_message_id))
+        generate_bot_reply_task.apply_async(args=(int(customer_message_id),), retry=False)
 
     @staticmethod
     def _extract_message(update: dict[str, Any]) -> dict[str, Any] | None:
@@ -212,7 +216,7 @@ class TelegramWebhookService:
         integration: BotIntegration,
         update: dict[str, Any],
     ) -> dict[str, Any]:
-        if integration.status not in {"active", "error"}:
+        if integration.security_paused or integration.status not in {"active", "error"}:
             return {"ok": True, "ignored": True, "reason": "integration_disabled"}
 
         message = self._extract_message(update)
@@ -238,16 +242,20 @@ class TelegramWebhookService:
             chat_id=str(chat_id),
             telegram_user=message.get("from") if isinstance(message.get("from"), dict) else None,
         )
+        if customer.is_blocked:
+            await db.commit()
+            return {"ok": True, "ignored": True, "reason": "customer_blocked"}
+
         conversation = await self.conversation_service.get_or_create_conversation(
             db,
             integration=integration,
             customer=customer,
         )
-
-        if customer.is_blocked:
+        if conversation.status == "blocked":
             await db.commit()
             return {"ok": True, "ignored": True, "reason": "customer_blocked"}
 
+        conv_id = int(conversation.id)
         customer_message, created = await self.conversation_service.save_message(
             db,
             integration=integration,
@@ -260,13 +268,14 @@ class TelegramWebhookService:
             raw_payload=update,
             retrieval_metadata={"reply_generation_status": "queued"},
         )
-        try:
-            await db.commit()
-            self._enqueue_reply_generation(int(customer_message.id))
-        except Exception as exc:
-            raise TelegramWebhookError("Telegram reply queue is unavailable") from exc
+        await db.commit()
+        if created:
+            try:
+                self._enqueue_reply_generation(int(customer_message.id))
+            except Exception:
+                logger.warning("Telegram reply wake-up failed for message %s; recovery will retry", customer_message.id)
 
-        result = {"ok": True, "conversation_id": conversation.id, "reply_queued": True}
+        result = {"ok": True, "conversation_id": conv_id, "reply_queued": True}
         if not created:
             result["duplicate"] = True
             result["message_id"] = customer_message.id

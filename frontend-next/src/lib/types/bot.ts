@@ -9,6 +9,8 @@ export interface BotIntegration {
   status: string;
   show_sources_to_customer?: boolean;
   human_handoff_enabled?: boolean;
+  security_paused?: boolean;
+  review_required?: boolean;
   fallback_message?: string | null;
   system_prompt?: string | null;
   last_error?: string | null;
@@ -44,4 +46,5 @@ export interface BotReadinessResponse {
   checks?: Record<string, unknown>;
   last_error?: string | null;
   status?: string;
+  [key: string]: unknown;
 }

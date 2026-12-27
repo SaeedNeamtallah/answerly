@@ -31,13 +31,11 @@ if errorlevel 1 (
 )
 
 REM 2. Start Infrastructure Containers
-echo [1/4] Starting Database and Message Queues in Docker...
-docker compose -f docker/docker-compose.yml up -d postgres redis rabbitmq qdrant
+echo [1/4] Starting Database, Message Queues, and Monitoring in Docker...
+docker compose -f docker/docker-compose.yml up -d --no-deps postgres redis rabbitmq qdrant prometheus grafana postgres-exporter
 if errorlevel 1 (
-    echo [X] Failed to start Docker infrastructure containers.
-    pause
-    popd
-    exit /b 1
+    echo [!] Non-critical warning on some monitoring containers, ensuring core infra...
+    docker compose -f docker/docker-compose.yml up -d postgres redis rabbitmq qdrant
 )
 echo [OK] Infrastructure containers are running.
 echo.
@@ -74,10 +72,15 @@ echo.
 echo =======================================================
 echo  - Frontend: http://localhost:3001
 echo  - Smart Chat: http://localhost:3001/smart-chat
+echo  - Admin Observability: http://localhost:3001/admin/observability
+echo  - Admin Stats: http://localhost:3001/admin/stats
+echo  - Grafana Dashboards: http://localhost:3000
+echo  - Prometheus UI: http://localhost:9090
 echo  - Backend API: http://127.0.0.1:8000/docs
+echo  - Full Health Check: http://127.0.0.1:8000/health/full
+echo  - RabbitMQ Management: http://127.0.0.1:15672
+echo  - Qdrant Vector DB: http://127.0.0.1:6381/dashboard
 echo  - WhatsApp Bridge: http://127.0.0.1:3002
-echo  - Platform Owner: ownersaeed / SaeedOwnerSecure2026!
-echo  - Security Engineer: securitysaeed / SaeedSecuritySecure2026!
 echo =======================================================
 echo.
 popd

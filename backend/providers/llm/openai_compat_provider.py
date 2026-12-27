@@ -7,6 +7,7 @@ import logging
 import httpx
 import json
 
+from backend.providers.llm.exceptions import ProviderUnavailableError
 from backend.providers.llm.interface import LLMInterface
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ class OpenAICompatProvider(LLMInterface):
 
             choices = data.get("choices") or []
             if not choices:
-                raise ValueError("No choices returned from provider")
+                raise ProviderUnavailableError("No choices returned from provider", provider=self.provider_label)
 
             message = choices[0].get("message") or {}
             content = message.get("content")
@@ -78,11 +79,11 @@ class OpenAICompatProvider(LLMInterface):
                 # Support reasoning models that place thinking in reasoning / reasoning_content
                 content = message.get("reasoning") or message.get("reasoning_content")
             if not content:
-                raise ValueError("Empty content returned from provider")
+                raise ProviderUnavailableError("Empty content returned from provider", provider=self.provider_label)
 
             return content
         except Exception as e:
-            logger.error("Error generating text with %s: %s", self.provider_label, str(e))
+            logger.warning("Generation request failed for %s (%s)", self.provider_label, type(e).__name__)
             raise
 
     async def generate_text_stream(

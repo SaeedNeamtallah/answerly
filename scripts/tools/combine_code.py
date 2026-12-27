@@ -626,7 +626,7 @@ def main() -> None:
         list_profiles()
         return
 
-    root_dir = Path(__file__).resolve().parents[1]
+    root_dir = Path(__file__).resolve().parents[2]
     output_dir = root_dir / "tmp"
     output_dir.mkdir(exist_ok=True)
 

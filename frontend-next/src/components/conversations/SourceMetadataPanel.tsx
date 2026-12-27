@@ -1,5 +1,5 @@
 import { ConversationMessage } from "@/lib/types/conversation";
-import { Search, Database, FileText, Code2, ShieldAlert } from "lucide-react";
+import { Search, Database, FileText, Code2 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 
 export function SourceMetadataPanel({ message }: { message?: ConversationMessage | null }) {

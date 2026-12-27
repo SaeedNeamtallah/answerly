@@ -1,14 +1,75 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.celery_app import celery_app, get_setup_utils
-from backend.database.models import ConversationMessage
+from backend.config import settings
+from backend.database.models import Asset, ConversationMessage
 from backend.utils.idempotency_manager import IdempotencyManager
 
 logger = logging.getLogger(__name__)
+
+
+async def recover_uploaded_documents(db, publish, now: datetime) -> int:
+    dispatched_at = Asset.extra_metadata["processing_wakeup_at"].as_string()
+    started_at = Asset.extra_metadata["processing_started_at"].as_float()
+    stale_processing_cutoff = (now - timedelta(seconds=settings.celery_task_time_limit + 60)).timestamp()
+    statement = (
+        select(Asset)
+        .where(
+            or_(
+                and_(Asset.status == "uploaded", Asset.created_at <= now - timedelta(minutes=1)),
+                and_(
+                    Asset.status == "processing",
+                    or_(started_at.is_(None), started_at <= stale_processing_cutoff),
+                ),
+            ),
+            or_(dispatched_at.is_(None), dispatched_at <= (now - timedelta(minutes=5)).isoformat()),
+        )
+        .order_by(dispatched_at.asc().nulls_first(), Asset.id)
+        .limit(100)
+        .with_for_update(skip_locked=True)
+    )
+    assets = (await db.scalars(statement)).all()
+    asset_ids = [asset.id for asset in assets]
+    for asset in assets:
+        asset.extra_metadata = {
+            **(asset.extra_metadata or {}),
+            "processing_wakeup_at": now.isoformat(),
+        }
+    await db.commit()
+
+    dispatched = 0
+    for asset_id in asset_ids:
+        try:
+            publish(asset_id)
+            dispatched += 1
+        except Exception:
+            logger.warning("Could not publish recovered document processing job for asset %s", asset_id)
+            break
+    return dispatched
+
+
+async def _recover_uploaded_documents() -> int:
+    from backend.tasks.file_processing import process_document_task
+
+    def publish(asset_id: int) -> None:
+        process_document_task.apply_async(kwargs={"asset_id": asset_id}, retry=False)
+
+    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            return await recover_uploaded_documents(db, publish, datetime.now(timezone.utc))
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="backend.tasks.maintenance.recover_uploaded_documents", ignore_result=True)
+def recover_uploaded_documents_task():
+    return asyncio.run(_recover_uploaded_documents())
 
 
 @celery_app.task(

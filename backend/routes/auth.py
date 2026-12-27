@@ -397,6 +397,7 @@ async def login(
         token = create_jwt_access_token(
             subject=user.username,
             roles=resolved_roles,
+            extra_claims={"sv": int(user.session_version or 0)},
             expires_minutes=settings.auth_access_token_expire_minutes,
         )
         log_event(

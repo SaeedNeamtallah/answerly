@@ -1,11 +1,9 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm.attributes import flag_modified
 
 from backend.celery_app import celery_app
 from backend.config import settings
@@ -15,6 +13,12 @@ from backend.monitoring.metrics import TELEGRAM_WEBHOOK_FAILURES_TOTAL as WHATSA
 from backend.services.conversation_service import ConversationService
 from backend.services.channel_formatter import format_for_whatsapp
 from backend.services.customer_bot_query_service import CustomerBotQueryService
+from backend.tasks.reply_recovery import (
+    MAX_REPLY_GENERATION_ATTEMPTS,
+    lock_reply_claim,
+    mark_generation as _mark_generation_status,
+    metadata as _metadata,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,18 +26,6 @@ logger = logging.getLogger(__name__)
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
-
-def _metadata(message: ConversationMessage) -> dict[str, Any]:
-    raw = message.retrieval_metadata_json
-    return dict(raw) if isinstance(raw, dict) else {}
-
-
-def _mark_generation_status(message: ConversationMessage, status: str, **extra: Any) -> None:
-    metadata = _metadata(message)
-    metadata["reply_generation_status"] = status
-    metadata.update(extra)
-    message.retrieval_metadata_json = metadata
-    flag_modified(message, "retrieval_metadata_json")
 
 
 import re
@@ -52,7 +44,7 @@ def _detect_language(query_text: str, customer: WhatsAppCustomer | None) -> str:
 async def _claim_customer_message(db: AsyncSession, customer_message_id: int) -> ConversationMessage | None:
     result = await db.execute(
         select(ConversationMessage)
-        .where(ConversationMessage.id == int(customer_message_id))
+        .where(ConversationMessage.id == int(customer_message_id), ConversationMessage.whatsapp_integration_id.is_not(None))
         .with_for_update()
     )
     message = result.scalar_one_or_none()
@@ -61,7 +53,7 @@ async def _claim_customer_message(db: AsyncSession, customer_message_id: int) ->
 
     metadata = _metadata(message)
     status = str(metadata.get("reply_generation_status") or "").lower()
-    if status == "done":
+    if status not in {"queued", "processing"}:
         return None
 
     if status == "processing":
@@ -76,10 +68,23 @@ async def _claim_customer_message(db: AsyncSession, customer_message_id: int) ->
         if started_at is not None and started_at > (_now() - timeout):
             return None
 
+    attempts = int(metadata.get("reply_generation_attempts") or 0)
+    if attempts >= MAX_REPLY_GENERATION_ATTEMPTS:
+        _mark_generation_status(
+            message,
+            "failed",
+            reply_generation_finished_at=_now().isoformat(),
+            reply_generation_error="max_attempts_exceeded",
+        )
+        db.add(message)
+        await db.commit()
+        return None
+
     _mark_generation_status(
         message,
         "processing",
         reply_generation_started_at=_now().isoformat(),
+        reply_generation_attempts=attempts + 1,
     )
     db.add(message)
     await db.commit()
@@ -97,13 +102,10 @@ async def _save_failure_reply(
     error: str,
 ) -> None:
     conversation_service = ConversationService()
-    integration.status = "error"
-    integration.last_error = error
     conversation.last_error = error
-    if integration.human_handoff_enabled:
+    if integration.human_handoff_enabled or integration.review_required:
         conversation.needs_human = True
         conversation.status = "escalated"
-    db.add(integration)
     db.add(conversation)
 
     reply_metadata = {"reply_to_customer_message_id": int(customer_message.id)}
@@ -125,7 +127,7 @@ async def _save_failure_reply(
         sender_type="bot",
         text=format_for_whatsapp(fallback),
         whatsapp_message_id=None,
-        delivery_status="pending",
+        delivery_status="review" if integration.review_required else "pending",
         retrieval_metadata={**reply_metadata, "fallback": True},
     )
     _mark_generation_status(
@@ -138,7 +140,7 @@ async def _save_failure_reply(
     await db.commit()
     try:
         from backend.tasks.whatsapp_outbox import deliver_pending_messages
-        deliver_pending_messages.delay()
+        deliver_pending_messages.apply_async(retry=False, retry_policy={"max_retries": 0}, ignore_result=True)
     except Exception as exc:
         logger.warning("Could not trigger immediate WhatsApp outbox delivery: %s", exc)
 
@@ -166,10 +168,13 @@ async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object
             if customer_message is None:
                 return {"status": "skipped", "customer_message_id": int(customer_message_id)}
 
+            claim = _metadata(customer_message)["reply_generation_started_at"]
             integration = await db.get(WhatsAppIntegration, int(customer_message.whatsapp_integration_id))
             conversation = await db.get(Conversation, int(customer_message.conversation_id))
             customer = await db.get(WhatsAppCustomer, int(customer_message.whatsapp_customer_id or 0))
             if integration is None or conversation is None or customer is None:
+                if await lock_reply_claim(db, customer_message_id, claim) is None:
+                    return {"status": "superseded"}
                 _mark_generation_status(
                     customer_message,
                     "done",
@@ -180,8 +185,24 @@ async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object
                 await db.commit()
                 return {"status": "failed", "reason": "missing_context", "customer_message_id": int(customer_message_id)}
 
+            if integration.security_paused or integration.status not in {"active", "connected", "error"}:
+                if await lock_reply_claim(db, customer_message_id, claim) is None:
+                    return {"status": "superseded"}
+                _mark_generation_status(customer_message, "queued")
+                await db.commit()
+                return {"status": "paused"}
+
+            if customer.is_blocked or conversation.status == "blocked":
+                if await lock_reply_claim(db, customer_message_id, claim) is None:
+                    return {"status": "superseded"}
+                _mark_generation_status(customer_message, "done")
+                await db.commit()
+                return {"status": "blocked"}
+
             customer_phone = str(getattr(customer, "phone_number", "") or "")
             if customer_phone.endswith("@g.us") or "@broadcast" in customer_phone or customer_phone.endswith("@newsletter"):
+                if await lock_reply_claim(db, customer_message_id, claim) is None:
+                    return {"status": "superseded"}
                 _mark_generation_status(
                     customer_message,
                     "done",
@@ -195,87 +216,97 @@ async def _generate_whatsapp_reply(customer_message_id: int) -> dict[str, object
             query_service = CustomerBotQueryService()
             conversation_service = ConversationService()
             reply_metadata = {"reply_to_customer_message_id": int(customer_message.id)}
-            language = _detect_language(str(customer_message.text or ""), customer)
+            query_text = str(customer_message.text or "")
+            language = _detect_language(query_text, customer)
+            await db.commit()
 
+            failure_error = "Query service unavailable"
             try:
-                answer_result = await query_service.answer(
-                    db,
-                    integration=integration,
-                    query=str(customer_message.text or ""),
-                    language=language,
-                )
-                reply_text = str(answer_result.get("customer_answer") or "").strip()
-                if int(answer_result.get("context_used") or 0) <= 0 and integration.human_handoff_enabled:
-                    conversation.needs_human = True
-                    conversation.status = "escalated"
-                    if integration.fallback_message:
-                        reply_text = integration.fallback_message
-
-                if not reply_text:
-                    reply_text = integration.fallback_message or "Support is temporarily unavailable. Please try again later."
-
-                reply_text = format_for_whatsapp(reply_text)
-
-                await conversation_service.save_whatsapp_message(
-                    db,
-                    integration=integration,
-                    conversation=conversation,
-                    customer=customer,
-                    sender_type="bot",
-                    text=reply_text,
-                    whatsapp_message_id=None,
-                    delivery_status="pending",
-                    answer_sources=answer_result.get("internal_sources") or [],
-                    retrieval_metadata={
-                        **reply_metadata,
-                        "context_used": answer_result.get("context_used"),
-                    },
-                )
-                integration.status = "active"
-                integration.last_error = None
-                _mark_generation_status(
-                    customer_message,
-                    "done",
-                    reply_generation_finished_at=_now().isoformat(),
-                )
-                db.add(integration)
-                db.add(customer_message)
-                await db.commit()
-
-                try:
-                    from backend.tasks.whatsapp_outbox import deliver_pending_messages
-                    deliver_pending_messages.delay()
-                except Exception as exc:
-                    logger.warning("Could not trigger immediate WhatsApp outbox delivery: %s", exc)
-
-                return {"status": "success", "customer_message_id": int(customer_message.id)}
+                async with session_maker() as query_db:
+                    answer_result = await query_service.answer(
+                        query_db,
+                        integration=integration,
+                        query=query_text,
+                        language=language,
+                    )
             except QueryInfrastructureError:
                 WHATSAPP_WEBHOOK_FAILURES_TOTAL.labels(reason="query_infrastructure").inc()
-                fallback = integration.fallback_message or "Support is temporarily unavailable. Please try again later."
-                await _save_failure_reply(
-                    db,
-                    integration=integration,
-                    conversation=conversation,
-                    customer=customer,
-                    customer_message=customer_message,
-                    fallback=fallback,
-                    error="Query service unavailable",
-                )
-                return {"status": "fallback", "customer_message_id": int(customer_message.id)}
+                answer_result = None
             except Exception:
                 logger.exception("WhatsApp reply generation failed")
                 WHATSAPP_WEBHOOK_FAILURES_TOTAL.labels(reason="processing").inc()
+                failure_error = "WhatsApp reply generation failed"
+                answer_result = None
+
+            locked_msg = await lock_reply_claim(db, customer_message_id, claim)
+            if locked_msg is None:
+                return {"status": "superseded"}
+            customer_message = locked_msg
+            await db.refresh(integration)
+            await db.refresh(conversation)
+            await db.refresh(customer)
+            if integration.security_paused or integration.status not in {"active", "connected", "error"}:
+                _mark_generation_status(customer_message, "queued")
+                await db.commit()
+                return {"status": "paused"}
+            if customer.is_blocked or conversation.status == "blocked":
+                _mark_generation_status(customer_message, "done")
+                await db.commit()
+                return {"status": "blocked"}
+
+            if answer_result is None:
                 fallback = integration.fallback_message or "Support is temporarily unavailable. Please try again later."
                 await _save_failure_reply(
-                    db,
-                    integration=integration,
-                    conversation=conversation,
-                    customer=customer,
-                    customer_message=customer_message,
-                    fallback=fallback,
-                    error="WhatsApp reply generation failed",
+                    db, integration=integration, conversation=conversation, customer=customer,
+                    customer_message=customer_message, fallback=fallback, error=failure_error,
                 )
-                return {"status": "fallback", "customer_message_id": int(customer_message.id)}
+                return {"status": "fallback", "customer_message_id": customer_message_id}
+
+            if integration.review_required:
+                conversation.needs_human = True
+                conversation.status = "escalated"
+            reply_text = str(answer_result.get("customer_answer") or "").strip()
+            if int(answer_result.get("context_used") or 0) <= 0 and integration.human_handoff_enabled:
+                conversation.needs_human = True
+                conversation.status = "escalated"
+                if integration.fallback_message:
+                    reply_text = integration.fallback_message
+
+            if not reply_text:
+                reply_text = integration.fallback_message or "Support is temporarily unavailable. Please try again later."
+
+            reply_text = format_for_whatsapp(reply_text)
+
+            await conversation_service.save_whatsapp_message(
+                db,
+                integration=integration,
+                conversation=conversation,
+                customer=customer,
+                sender_type="bot",
+                text=reply_text,
+                whatsapp_message_id=None,
+                delivery_status="review" if integration.review_required else "pending",
+                answer_sources=answer_result.get("internal_sources") or [],
+                retrieval_metadata={
+                    **reply_metadata,
+                    "context_used": answer_result.get("context_used"),
+                },
+            )
+            _mark_generation_status(
+                customer_message,
+                "done",
+                reply_generation_finished_at=_now().isoformat(),
+            )
+            db.add(customer_message)
+            await db.commit()
+
+            try:
+                from backend.tasks.whatsapp_outbox import deliver_pending_messages
+                deliver_pending_messages.apply_async(retry=False, retry_policy={"max_retries": 0}, ignore_result=True)
+            except Exception as exc:
+                logger.warning("Could not trigger immediate WhatsApp outbox delivery: %s", exc)
+
+            return {"status": "success", "customer_message_id": int(customer_message.id)}
     finally:
         await db_engine.dispose()
 

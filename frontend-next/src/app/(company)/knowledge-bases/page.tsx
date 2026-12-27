@@ -1,28 +1,40 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Bot, ExternalLink, Info, MessageSquareText, Plus, RefreshCw, TrendingUp } from "lucide-react";
+import { BookOpen, Bot, Info, MessageSquareText, Plus, RefreshCw, TrendingUp } from "lucide-react";
 
-import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
 import { listBotIntegrations } from "@/lib/api/botIntegrations";
+import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
+import { queryKeys } from "@/lib/api/queryKeys";
+import { listWhatsAppIntegrations } from "@/lib/api/whatsappIntegrations";
 
 import { KnowledgeBaseFormDialog } from "@/components/knowledge-bases/KnowledgeBaseFormDialog";
 import { KnowledgeBaseTable } from "@/components/knowledge-bases/KnowledgeBaseTable";
-import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { Button } from "@/components/ui/button";
 
 export default function KnowledgeBasesPage() {
   const query = useQuery({
-    queryKey: ["projects"],
+    queryKey: queryKeys.projects.all,
     queryFn: listProjects,
     select: normalizeProjectListResponse,
   });
 
   const botsQuery = useQuery({
-    queryKey: ["botIntegrations"],
+    queryKey: queryKeys.bots.all,
     queryFn: listBotIntegrations,
+  });
+
+  const whatsappBotsQuery = useQuery({
+    queryKey: queryKeys.whatsappBots.all,
+    queryFn: async () => {
+      try {
+        return await listWhatsAppIntegrations();
+      } catch {
+        return [];
+      }
+    },
   });
 
   if (query.isLoading || botsQuery.isLoading) {
@@ -30,11 +42,21 @@ export default function KnowledgeBasesPage() {
   }
 
   if (query.isError || botsQuery.isError) {
-    return <ErrorState description="Failed to load knowledge bases." onRetry={() => query.refetch()} />;
+    return (
+      <ErrorState
+        description="Failed to load knowledge bases."
+        onRetry={() => {
+          void query.refetch();
+          void botsQuery.refetch();
+          void whatsappBotsQuery.refetch();
+        }}
+      />
+    );
   }
 
   const projects = query.data || [];
   const bots = botsQuery.data || [];
+  const whatsappBots = whatsappBotsQuery.data || [];
 
   return (
     <div className="space-y-8 pb-10">
@@ -42,72 +64,66 @@ export default function KnowledgeBasesPage() {
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Knowledge Bases</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Organize and manage company knowledge repositories.
+            Organize and manage company knowledge repositories for your bots.
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <KnowledgeBaseFormDialog trigger={
-            <Button className="h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm px-4">
-              <Plus className="mr-2 size-4" />
-              New Knowledge Base
-            </Button>
-          }/>
-          <div className="relative hidden sm:block">
-            {/* Search can be implemented later */}
-          </div>
-        </div>
-      </div>
-
-      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm p-8 sm:p-10">
-        <div className="absolute top-0 right-0 w-1/2 h-full bg-gradient-to-l from-indigo-50/50 to-transparent pointer-events-none" />
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-8">
-          <div className="relative size-32 shrink-0">
-            <div className="absolute inset-0 rounded-full bg-indigo-100/50 blur-xl" />
-            <div className="relative size-full rounded-full border-4 border-white bg-indigo-50 flex items-center justify-center shadow-inner">
-              <BookOpen className="size-10 text-indigo-500" />
-            </div>
-            <div className="absolute -top-2 -right-2 size-10 rounded-full bg-white shadow-md flex items-center justify-center border border-slate-100">
-              <MessageSquareText className="size-5 text-emerald-500" />
-            </div>
-            <div className="absolute -bottom-2 -left-2 size-10 rounded-full bg-white shadow-md flex items-center justify-center border border-slate-100">
-              <Bot className="size-5 text-blue-500" />
-            </div>
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">Build your company knowledge hub</h2>
-            <p className="mt-2 text-slate-600 max-w-xl leading-relaxed">
-              Knowledge Bases store your documents and content so your bots can answer questions accurately and consistently.
-            </p>
-            <div className="mt-5 flex items-center gap-3">
-              <KnowledgeBaseFormDialog trigger={
-                <Button className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
-                  <Plus className="mr-2 size-4" />
-                  Create your first Knowledge Base
-                </Button>
-              }/>
-              <Button variant="outline" className="rounded-xl border-slate-200">
-                Learn more
-                <ExternalLink className="ml-2 size-4" />
+          <KnowledgeBaseFormDialog
+            trigger={
+              <Button className="h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm px-4">
+                <Plus className="mr-2 size-4" />
+                New Knowledge Base
               </Button>
-            </div>
-          </div>
+            }
+          />
         </div>
       </div>
 
       {projects.length === 0 ? (
-        <EmptyState
-          title="No knowledge bases yet"
-          description="Create the first one to start uploading documents and testing retrieval."
-        />
+        <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm p-8 sm:p-10">
+          <div className="absolute top-0 right-0 w-1/2 h-full bg-gradient-to-l from-indigo-50/50 to-transparent pointer-events-none" />
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-8">
+            <div className="relative size-32 shrink-0">
+              <div className="absolute inset-0 rounded-full bg-indigo-100/50 blur-xl" />
+              <div className="relative size-full rounded-full border-4 border-white bg-indigo-50 flex items-center justify-center shadow-inner">
+                <BookOpen className="size-10 text-indigo-500" />
+              </div>
+              <div className="absolute -top-2 -right-2 size-10 rounded-full bg-white shadow-md flex items-center justify-center border border-slate-100">
+                <MessageSquareText className="size-5 text-emerald-500" />
+              </div>
+              <div className="absolute -bottom-2 -left-2 size-10 rounded-full bg-white shadow-md flex items-center justify-center border border-slate-100">
+                <Bot className="size-5 text-blue-500" />
+              </div>
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Build your company knowledge hub</h2>
+              <p className="mt-2 text-slate-600 max-w-xl leading-relaxed">
+                Knowledge Bases store your documents and policies so your Telegram and WhatsApp bots can answer customer questions accurately.
+              </p>
+              <div className="mt-5 flex items-center gap-3">
+                <KnowledgeBaseFormDialog
+                  trigger={
+                    <Button className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
+                      <Plus className="mr-2 size-4" />
+                      Create your first Knowledge Base
+                    </Button>
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-end">
             <div className="flex items-center gap-3 text-sm text-slate-500">
-              <span>{projects.length} knowledge bases</span>
+              <span>
+                {projects.length} {projects.length === 1 ? "knowledge base" : "knowledge bases"}
+              </span>
             </div>
           </div>
 
-          <KnowledgeBaseTable projects={projects} bots={bots} />
+          <KnowledgeBaseTable projects={projects} bots={bots} whatsappBots={whatsappBots} />
         </div>
       )}
 
@@ -133,23 +149,18 @@ export default function KnowledgeBasesPage() {
             <TrendingUp className="size-4" />
           </div>
           <div>
-            <h4 className="font-semibold text-slate-900 text-sm">Improve readiness</h4>
-            <p className="text-xs text-slate-500 mt-1">Higher readiness means better bot performance.</p>
+            <h4 className="font-semibold text-slate-900 text-sm">Test in Smart Chat</h4>
+            <p className="text-xs text-slate-500 mt-1">Verify answers and sources before connecting channels.</p>
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-start gap-4 shadow-sm relative group">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 flex items-start gap-4 shadow-sm">
           <div className="rounded-xl bg-indigo-50 p-2.5 text-indigo-600 ring-1 ring-indigo-100 shrink-0">
             <Bot className="size-4" />
           </div>
           <div>
             <h4 className="font-semibold text-slate-900 text-sm">Connect to bots</h4>
-            <p className="text-xs text-slate-500 mt-1">Link knowledge bases to bots to enable smart responses.</p>
+            <p className="text-xs text-slate-500 mt-1">Link knowledge bases to Telegram or WhatsApp bots.</p>
           </div>
-          <button className="absolute top-3 right-3 text-slate-300 hover:text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M9 3L3 9M3 3L9 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-          </button>
         </div>
       </div>
     </div>

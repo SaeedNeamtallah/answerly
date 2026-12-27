@@ -12,6 +12,7 @@ x-app-environment: &app-environment
   SECURITY_ENGINEER_USERNAMES: ${SECURITY_ENGINEER_USERNAMES:-codex_security_smoke}
   TELEGRAM_OUTBOX_POLL_INTERVAL_SECONDS: "15"
   WHATSAPP_OUTBOX_POLL_INTERVAL_SECONDS: "15"
+  WHATSAPP_BRIDGE_URL: http://whatsapp_bridge:3002
 
 x-app-depends-on: &app-depends-on
   postgres:
@@ -286,9 +287,11 @@ services:
       dockerfile: ../docker/whatsapp-bridge.Dockerfile
     image: ragmind-whatsapp-bridge:local
     container_name: ragmind-whatsapp-bridge
+    env_file: ../.env
     ports:
       - "127.0.0.1:3002:3002"
     environment:
+      HOST: 0.0.0.0
       PORT: 3002
       BACKEND_URL: http://backend:8000
       WHATSAPP_SESSION_DIR: /app/sessions

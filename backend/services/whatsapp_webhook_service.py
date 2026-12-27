@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 class WhatsAppWebhookError(ValueError):
     """Sanitized webhook processing failure."""
 
+class WhatsAppIntegrationUnavailable(WhatsAppWebhookError):
+    """The bridge should retain the callback until the integration reconnects."""
+
 class WhatsAppWebhookService:
     def __init__(
         self,
@@ -26,7 +29,7 @@ class WhatsAppWebhookService:
     @staticmethod
     def _enqueue_reply_generation(customer_message_id: int) -> None:
         from backend.tasks.whatsapp_query import generate_whatsapp_reply_task
-        generate_whatsapp_reply_task.delay(int(customer_message_id))
+        generate_whatsapp_reply_task.apply_async(args=(int(customer_message_id),), retry=False)
 
     async def handle_update(
         self,
@@ -40,8 +43,10 @@ class WhatsAppWebhookService:
         if integration is None:
             raise WhatsAppWebhookError("WhatsApp integration not found")
 
-        if integration.status not in {"active", "connected", "error"}:
+        if integration.security_paused:
             return {"ok": True, "ignored": True, "reason": "integration_disabled"}
+        if integration.status not in {"active", "connected", "error"}:
+            raise WhatsAppIntegrationUnavailable("WhatsApp integration is temporarily unavailable")
 
         text = update.get("text")
         if not text:
@@ -66,12 +71,20 @@ class WhatsAppWebhookService:
             name=push_name,
         )
 
+        if customer.is_blocked:
+            await db.commit()
+            return {"ok": True, "ignored": True, "reason": "customer_blocked"}
+
         conversation = await self.conversation_service.get_or_create_whatsapp_conversation(
             db,
             integration=integration,
             customer=customer,
         )
 
+
+        if conversation.status == "blocked":
+            await db.commit()
+            return {"ok": True, "ignored": True, "reason": "customer_blocked"}
 
         customer_message, created = await self.conversation_service.save_whatsapp_message(
             db,
@@ -88,14 +101,10 @@ class WhatsAppWebhookService:
             await db.commit()
             return {"success": True, "reason": "idempotent_skip"}
 
+        await db.commit()
         try:
-            await db.commit()
             self._enqueue_reply_generation(int(customer_message.id))
-        except Exception as exc:
-            raise WhatsAppWebhookError("WhatsApp reply queue is unavailable") from exc
+        except Exception:
+            logger.warning("WhatsApp reply wake-up failed for message %s; recovery will retry", customer_message.id)
 
-        result = {"ok": True, "conversation_id": conversation.id, "reply_queued": True}
-        if not created:
-            result["duplicate"] = True
-            result["message_id"] = customer_message.id
-        return result
+        return {"ok": True, "conversation_id": conversation.id, "reply_queued": True}

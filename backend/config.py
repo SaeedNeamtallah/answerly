@@ -164,7 +164,16 @@ class Settings(BaseSettings):
     retrieval_rerank_top_k: int = Field(default=10, alias="RETRIEVAL_RERANK_TOP_K")
     query_rewrite_enabled: bool = Field(default=False, alias="QUERY_REWRITE_ENABLED")
     retrieval_hnsw_ef_search: int = Field(default=40, alias="RETRIEVAL_HNSW_EF_SEARCH")
-    answer_max_tokens: int = Field(default=1024, alias="ANSWER_MAX_TOKENS")
+    answer_max_tokens: int = Field(default=1024, alias="ANSWER_MAX_TOKENS", ge=1)
+    llm_generation_attempts: int = Field(default=2, ge=1, le=3)
+    llm_generation_deadline_seconds: float = Field(default=24, gt=0, le=90)
+    llm_attempt_timeout_seconds: float = Field(default=7, gt=0, le=45)
+    llm_fallback_provider: str = ""
+    llm_circuit_threshold: int = Field(default=3, ge=1, le=20)
+    llm_circuit_reset_seconds: int = Field(default=30, ge=1, le=600)
+    llm_economy_provider: str = ""
+    answer_input_token_budget: int = Field(default=10000, ge=1024)
+    answer_cache_ttl_seconds: int = Field(default=0, ge=0, le=300)
     agent_max_message_chars: int = Field(default=700, alias="AGENT_MAX_MESSAGE_CHARS")
 
     # API Configuration

@@ -3,11 +3,24 @@ Answer Generation Service.
 Handles generating AI-powered answers using LLM.
 """
 from typing import List, Dict, Any, Optional
-from backend.providers.llm.factory import LLMProviderFactory
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
+from time import monotonic
+
+from backend.runtime_config import get_runtime_value
+from backend.services.generation_policy import generate_with_policy
 from backend.config import settings
 import logging
 
 logger = logging.getLogger(__name__)
+_answer_cache: OrderedDict[tuple[int, int, str], tuple[float, str, str]] = OrderedDict()
+_cache_lock = Lock()
+
+
+def _estimate_tokens(text: str) -> int:
+    # Conservative approximation for byte-heavy text, with separate room for message framing.
+    return max(1, (len(text.encode("utf-8")) + 2) // 3)
 
 DEFAULT_ENTERPRISE_SYSTEM_PROMPT_AR = """أنت مساعد احترافي على مستوى الشركات للإجابة بدقة اعتمادًا على سياق المستندات فقط.
 اتّبع القواعد التالية بدقة:
@@ -49,148 +62,99 @@ class AnswerService:
             return "تعذر توليد إجابة واضحة الآن. حاول إعادة صياغة السؤال بشكل أدق."
         return "Could not generate a clear answer right now. Please try rephrasing your question."
     
-    def __init__(self):
-        """Initialize answer service."""
-        self.llm_provider = LLMProviderFactory.create_provider()
-        logger.info("Answer service initialized")
-    
     async def generate_answer(
         self,
         query: str,
         context_chunks: List[Dict[str, Any]],
-        language: str = "ar",  # Default to Arabic
+        language: str = "ar",
         include_sources: bool = True,
         custom_system_prompt: Optional[str] = None,
         llm_provider: Optional[str] = None,
+        owner_id: int | None = None,
+        project_id: int | None = None,
     ) -> Dict[str, Any]:
-        """
-        Generate answer from query and context.
-        
-        Args:
-            query: User question
-            context_chunks: List of relevant chunks
-            language: Response language ('ar' or 'en')
-            include_sources: Whether to include source references
-            custom_system_prompt: Optional custom instructions
-            llm_provider: Optional specific LLM model/provider name to use
-            
-        Returns:
-            Dict with 'answer', 'model_used', and optional 'sources'
-        """
-        try:
-            from backend.runtime_config import get_runtime_value
+        system_prompt = self._build_system_prompt(language, custom_system_prompt)
+        base_cost = 24 + _estimate_tokens(system_prompt) + _estimate_tokens(self._build_prompt(query, "", language))
+        budget = min(settings.context_token_budget, settings.answer_input_token_budget - base_cost)
+        context, admitted = self._build_context(context_chunks, budget, language)
+        sources = self._extract_sources(admitted)
+        if not admitted:
+            response = {"answer": self._fallback_answer(language), "context_used": 0, "model_used": None}
+            return {**response, "sources": []} if include_sources else response
 
-            # Build context from chunks
-            context = self._build_context(context_chunks)
-            
-            # Build system + user prompts
-            system_prompt = self._build_system_prompt(language, custom_system_prompt)
-            prompt = self._build_prompt(query, context, language)
+        prompt = self._build_prompt(query, context, language)
+        default = str(get_runtime_value("llm_provider", settings.llm_provider)).strip().lower()
+        provider = (llm_provider or settings.llm_economy_provider or default).strip().lower()
+        max_tokens = int(settings.answer_max_tokens)
+        ttl = settings.answer_cache_ttl_seconds
+        key = None
+        cached = None
+        if ttl and owner_id is not None and project_id is not None:
+            # Include the actual content, configurable model route and source numbering.
+            digest = sha256(repr((provider, default, settings.llm_fallback_provider, max_tokens, system_prompt, prompt)).encode()).hexdigest()
+            key = (owner_id, project_id, digest)
+            with _cache_lock:
+                cached = _answer_cache.get(key)
+                if cached is not None and cached[0] <= monotonic():
+                    _answer_cache.pop(key)
+                    cached = None
 
-            # Resolve provider instance
-            selected_provider_name = (llm_provider or get_runtime_value("llm_provider", settings.llm_provider)).lower()
-            try:
-                provider = LLMProviderFactory.create_provider(selected_provider_name)
-            except Exception as e:
-                logger.warning(
-                    "Could not initialize requested provider '%s': %s. Falling back to default.",
-                    selected_provider_name,
-                    e,
-                )
-                provider = self.llm_provider
-                selected_provider_name = get_runtime_value("llm_provider", settings.llm_provider)
-
-            # Generate answer
-            answer = await provider.generate_text(
-                prompt=prompt,
-                system_prompt=system_prompt,
-                temperature=0.7,
-                max_tokens=max(128, int(settings.answer_max_tokens)),
+        if cached is not None:
+            _, answer, model_used = cached
+        else:
+            answer, model_used = await generate_with_policy(
+                provider, default, prompt=prompt, system_prompt=system_prompt,
+                temperature=0.7, max_tokens=max_tokens,
             )
-
             answer = (answer or "").strip()
-            if not answer:
-                logger.warning("LLM returned empty answer, using fallback")
-                answer = self._fallback_answer(language)
-            
-            # Format response
-            response = {
-                'answer': answer,
-                'context_used': len(context_chunks),
-                'model_used': selected_provider_name,
-            }
-            
-            if include_sources:
-                response['sources'] = self._extract_sources(context_chunks)
-            
-            logger.info(f"Generated answer via {selected_provider_name} (length={len(answer)})")
-            return response
-            
-        except Exception as e:
-            logger.error(f"Error generating answer: {str(e)}")
-            raise
-    
-    def _build_context(self, chunks: List[Dict[str, Any]]) -> str:
-        """
-        Build context string from chunks.
-        
-        Args:
-            chunks: List of chunk dictionaries
-            
-        Returns:
-            Formatted context string
-        """
-        def _estimate_tokens(text: str) -> int:
-            return max(1, len(text) // 4)
+            if key is not None and answer and model_used == provider:
+                with _cache_lock:
+                    _answer_cache[key] = (monotonic() + ttl, answer, model_used)
+                    _answer_cache.move_to_end(key)
+                    if len(_answer_cache) > 256:
+                        _answer_cache.popitem(last=False)
 
-        budget = max(500, int(settings.context_token_budget))
-        token_count = 0
+        response = {
+            "answer": answer or self._fallback_answer(language),
+            "context_used": len(admitted) if answer else 0,
+            "model_used": model_used,
+        }
+        if include_sources:
+            response["sources"] = sources if answer else []
+        return response
 
-        context_parts: list[str] = []
-        seen_parents = set()
-        seen_text_keys: set[str] = set()
-
+    def _build_context(
+        self, chunks: List[Dict[str, Any]], budget: int, language: str,
+    ) -> tuple[str, List[Dict[str, Any]]]:
+        context_parts = []
+        admitted = []
+        seen_text = set()
+        seen_sources = set()
+        label = "مصدر" if language == "ar" else "Source"
         for chunk in chunks:
-            metadata = chunk.get('metadata', {})
-            doc_name = metadata.get('document_name', 'Unknown')
-            parent_content = metadata.get('parent_content')
-            parent_key = None
-
-            if parent_content:
-                parent_key = (metadata.get('asset_id'), metadata.get('parent_index'))
-                if parent_key in seen_parents:
+            metadata = chunk.get("metadata") or {}
+            content = str(metadata.get("parent_content") or chunk.get("content") or "").strip()
+            source = (chunk.get("asset_id"), metadata.get("chunk_index", chunk.get("chunk_id")))
+            if not content or content in seen_text or source in seen_sources:
+                continue
+            header = f"[{label} {len(admitted) + 1} - {metadata.get('document_name', 'Unknown')}]\n"
+            remaining_bytes = 3 * (budget - 1) - len(header.encode())
+            if remaining_bytes <= 0:
+                break
+            if len(content.encode()) > remaining_bytes:
+                if admitted:
                     continue
-                seen_parents.add(parent_key)
-                content = parent_content
-            else:
-                content = chunk.get('content', '')
-
-            clean_content = str(content or "").strip()
-            if not clean_content:
-                continue
-
-            text_key = clean_content[:500]
-            if text_key in seen_text_keys:
-                continue
-            seen_text_keys.add(text_key)
-
-            source_index = len(context_parts) + 1
-            part = f"[مصدر {source_index} - {doc_name}]\n{clean_content}"
-            estimated = _estimate_tokens(part)
-
-            if estimated > budget and not context_parts:
-                truncated = clean_content[: budget * 4]
-                context_parts.append(f"[مصدر {source_index} - {doc_name}]\n{truncated}")
-                break
-
-            if token_count + estimated > budget:
-                break
-
+                content = content.encode()[:remaining_bytes].decode("utf-8", errors="ignore").rstrip()
+                if not content:
+                    break
+            part = header + content
             context_parts.append(part)
-            token_count += estimated
-        
-        return "\n\n".join(context_parts)
-    
+            admitted.append(chunk)
+            seen_text.add(content)
+            seen_sources.add(source)
+            budget -= _estimate_tokens(part) + 1
+        return "\n\n".join(context_parts), admitted
+
     def _build_system_prompt(self, language: str, custom_system_prompt: Optional[str] = None) -> str:
         """
         Build system instruction for LLM.
@@ -256,7 +220,7 @@ Answer:"""
         for chunk in chunks:
             metadata = chunk.get('metadata', {}) or {}
             asset_id = chunk.get('asset_id')
-            chunk_index = metadata.get('chunk_index', 0)
+            chunk_index = metadata.get('chunk_index', chunk.get('chunk_id', 0))
 
             key = (asset_id, chunk_index)
             if key in seen:

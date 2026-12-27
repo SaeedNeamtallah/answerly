@@ -8,8 +8,19 @@ import type {
   AdminObservabilitySummary,
   AdminOverview,
   AdminProject,
+  AdminRevokeSessionsResponse,
   AdminStatusReasonPayload,
 } from "@/lib/types/admin";
+
+function buildQuerySuffix(params?: Record<string, string | number | boolean | undefined>) {
+  const search = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== "") {
+      search.set(key, String(value));
+    }
+  });
+  return search.toString() ? `?${search.toString()}` : "";
+}
 
 export function getAdminOverview() {
   return apiRequest<AdminOverview>("/admin/overview");
@@ -35,8 +46,12 @@ export function listAdminCompanyBotIntegrations(companyId: string | number) {
   return apiRequest<AdminBotIntegration[]>(`/admin/companies/${companyId}/bot-integrations`);
 }
 
-export function listAdminCompanyConversations(companyId: string | number) {
-  return apiRequest<AdminConversation[]>(`/admin/companies/${companyId}/conversations`);
+export function listAdminCompanyConversations(
+  companyId: string | number,
+  params?: Record<string, string | number | boolean | undefined>,
+) {
+  const suffix = buildQuerySuffix(params);
+  return apiRequest<AdminConversation[]>(`/admin/companies/${companyId}/conversations${suffix}`);
 }
 
 export function listAdminBotIntegrations() {
@@ -44,14 +59,7 @@ export function listAdminBotIntegrations() {
 }
 
 export function listAdminConversations(params?: Record<string, string | number | boolean | undefined>) {
-  const search = new URLSearchParams();
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined && value !== "") {
-      search.set(key, String(value));
-    }
-  });
-
-  const suffix = search.toString() ? `?${search.toString()}` : "";
+  const suffix = buildQuerySuffix(params);
   return apiRequest<AdminConversation[]>(`/admin/conversations${suffix}`);
 }
 
@@ -63,24 +71,44 @@ export function getAdminConversationMessages(id: string | number) {
   return apiRequest<AdminConversationMessage[]>(`/admin/conversations/${id}/messages`);
 }
 
-export function activateCompany(companyId: string | number, payload?: AdminStatusReasonPayload) {
+export function activateCompany(companyId: string | number) {
   return apiRequest<AdminCompany>(`/admin/companies/${companyId}/activate`, {
     method: "POST",
-    body: JSON.stringify(payload || {}),
   });
 }
 
 export function suspendCompany(companyId: string | number, payload?: AdminStatusReasonPayload) {
+  const body: AdminStatusReasonPayload = {};
+  if (payload?.reason?.trim()) {
+    body.reason = payload.reason.trim();
+  }
+  if (payload?.duration_minutes !== undefined) {
+    body.duration_minutes = payload.duration_minutes;
+  }
   return apiRequest<AdminCompany>(`/admin/companies/${companyId}/suspend`, {
     method: "POST",
-    body: JSON.stringify(payload || {}),
+    ...(Object.keys(body).length > 0 ? { body: JSON.stringify(body) } : {}),
   });
 }
 
 export function blockCompany(companyId: string | number, payload?: AdminStatusReasonPayload) {
+  const body: AdminStatusReasonPayload = {};
+  if (payload?.reason?.trim()) {
+    body.reason = payload.reason.trim();
+  }
   return apiRequest<AdminCompany>(`/admin/companies/${companyId}/block`, {
     method: "POST",
-    body: JSON.stringify(payload || {}),
+    ...(Object.keys(body).length > 0 ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export function revokeUserSessions(
+  userId: string | number,
+  reason = "platform_owner_session_revocation",
+) {
+  return apiRequest<AdminRevokeSessionsResponse>(`/admin/users/${userId}/revoke-sessions`, {
+    method: "POST",
+    body: JSON.stringify({ reason: reason.trim() || "platform_owner_session_revocation" }),
   });
 }
 

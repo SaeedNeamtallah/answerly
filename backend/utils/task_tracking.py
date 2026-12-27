@@ -32,7 +32,7 @@ async def record_task_owner(
             task_name=task_name,
             task_args=payload_args,
             celery_task_id=task_id,
-            status="PENDING",
+            status=None,  # A worker may already have advanced this task.
         )
     except Exception:
         await db.rollback()

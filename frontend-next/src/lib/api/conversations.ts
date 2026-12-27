@@ -3,6 +3,7 @@ import type {
   Conversation,
   ConversationMessage,
   ManualReplyPayload,
+  MessageResolution,
 } from "@/lib/types/conversation";
 
 export function listConversations(params?: Record<string, string | number | boolean | undefined>) {
@@ -25,10 +26,18 @@ export function getConversationMessages(id: string | number) {
   return apiRequest<ConversationMessage[]>(`/conversations/${id}/messages`);
 }
 
-export function replyToConversation(id: string | number, payload: ManualReplyPayload) {
+export function replyToConversation(id: string | number, payload: ManualReplyPayload, requestKey?: string) {
   return apiRequest<ConversationMessage>(`/conversations/${id}/reply`, {
     method: "POST",
     body: JSON.stringify(payload),
+    headers: requestKey ? { "Idempotency-Key": requestKey } : undefined,
+  });
+}
+
+export function resolveConversationMessage(conversationId: string | number, messageId: number, action: MessageResolution) {
+  return apiRequest<ConversationMessage>(`/conversations/${conversationId}/messages/${messageId}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
   });
 }
 

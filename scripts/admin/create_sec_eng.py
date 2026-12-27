@@ -1,39 +1,31 @@
+"""Provision a security engineer operator through an explicit username and interactive password."""
+
+import argparse
 import asyncio
-import sys
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from backend.database import async_session_maker
-from backend.database.models import User, UserAccountStatus, UserRole
-from backend.services.auth_service import AuthService
+from getpass import getpass
 
-async def create_user(username: str, role: str, password: str):
-    async with async_session_maker() as db:
-        email = f"{username}@company.com"
+from backend.services.auth_service import AuthService, SignupValidationError
+from scripts.admin.create_owner import provision
 
-        # Check if exists
-        result = await db.execute(select(User).where(User.username == username))
-        existing_user = result.scalar_one_or_none()
 
-        if existing_user:
-            print(f"User {username} already exists!")
-            return
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--username", required=True)
+    args = parser.parse_args()
+    username = args.username.strip()
+    if not username or len(username) > 150:
+        parser.error("Provide a username between 1 and 150 characters.")
+    if AuthService._normalize_username(username) in AuthService._get_reserved_service_account_usernames():
+        parser.error("Username is reserved for a service account.")
+    password = getpass("New security engineer password: ")
+    if password != getpass("Confirm password: "):
+        parser.error("Passwords do not match.")
+    try:
+        AuthService._validate_password(password)
+    except SignupValidationError as exc:
+        parser.error(str(exc))
+    asyncio.run(provision(username, password, "security_engineer"))
 
-        new_user = User(
-            username=username,
-            email=email,
-            hashed_password=AuthService._hash_password(password),
-            role=role,
-            status=UserAccountStatus.ACTIVE,
-            company_name="Acme Corp"
-        )
-
-        db.add(new_user)
-        await db.commit()
-        await db.refresh(new_user)
-        print(f"Created user '{username}' with password '{password}' and role '{role}'")
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4:
-        asyncio.run(create_user(sys.argv[1], sys.argv[2], sys.argv[3]))
-    else:
-        print("Usage: python create_sec_eng.py <username> <role> <password>")
+    main()

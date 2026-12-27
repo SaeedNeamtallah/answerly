@@ -108,46 +108,10 @@ async def _process_document(task_instance, asset_id: int):
             }
             task_name = "backend.tasks.file_processing.process_document_task"
 
-            should_execute, existing_task = await idempotency_manager.should_execute_task(
-                db=db,
-                task_name=task_name,
-                task_args=task_args,
-                task_time_limit=settings.celery_task_time_limit,
-                celery_task_id=task_instance.request.id,
-            )
-
             current_task = await idempotency_manager.get_task_by_celery_id(
                 db=db,
                 celery_task_id=task_instance.request.id,
             )
-
-            if not should_execute:
-                if current_task is None:
-                    current_task = await idempotency_manager.create_task_record(
-                        db=db,
-                        task_name=task_name,
-                        task_args=task_args,
-                        celery_task_id=task_instance.request.id,
-                    )
-                await idempotency_manager.update_task_status(
-                    db=db,
-                    execution_id=current_task.execution_id,
-                    status="SUCCESS",
-                    result={
-                        "status": "skipped",
-                        "message": f"Task already exists with status: {existing_task.status}",
-                        "existing_execution_id": existing_task.execution_id,
-                        "existing_result": existing_task.result,
-                    },
-                )
-                await _reconcile_parent_workflow_if_needed(db, task_record=current_task)
-                task_status = "success"
-                return {
-                    "status": "skipped",
-                    "message": f"Task already exists with status: {existing_task.status}",
-                    "existing_execution_id": existing_task.execution_id,
-                    "existing_result": existing_task.result,
-                }
 
             if current_task is not None:
                 task_record = current_task
@@ -158,12 +122,6 @@ async def _process_document(task_instance, asset_id: int):
                     task_args=task_args,
                     celery_task_id=task_instance.request.id,
                 )
-
-            await idempotency_manager.update_task_status(
-                db=db,
-                execution_id=task_record.execution_id,
-                status="STARTED",
-            )
 
             asset_stmt = select(Asset).where(Asset.id == asset_id)
             asset_result = await db.execute(asset_stmt)
@@ -199,21 +157,38 @@ async def _process_document(task_instance, asset_id: int):
                 celery_task_id=task_instance.request.id,
                 status=None,
             )
+            previously_started = task_record.status == "STARTED"
+            await idempotency_manager.update_task_status(
+                db=db,
+                execution_id=task_record.execution_id,
+                status="STARTED",
+            )
 
-            if asset.status == "completed":
+            # Task record writes commit separately. Lock the asset after those writes
+            # so simultaneous upload, recovery and manual jobs share a single claim.
+            await db.refresh(asset, with_for_update=True)
+            metadata = dict(asset.extra_metadata or {})
+            started_at = metadata.get("processing_started_at")
+            already_processing = (
+                asset.status == "processing"
+                and isinstance(started_at, (int, float))
+                and time.time() - started_at < settings.celery_task_time_limit + 60
+            )
+            if asset.status == "completed" or already_processing:
                 final_result = {
                     "asset_id": asset.id,
-                    "status": "completed",
-                    "total_chunks": asset.extra_metadata.get("total_chunks", 0) if asset.extra_metadata else 0,
-                    "message": "Document already processed",
+                    "status": "skipped" if already_processing else "completed",
+                    "total_chunks": metadata.get("total_chunks", 0),
+                    "message": "Document is already being processed" if already_processing else "Document already processed",
                 }
-                await idempotency_manager.update_task_status(
-                    db=db,
-                    execution_id=task_record.execution_id,
-                    status="SUCCESS",
-                    result=final_result,
-                )
-                await _reconcile_parent_workflow_if_needed(db, task_record=task_record)
+                if not already_processing or not previously_started:
+                    await idempotency_manager.update_task_status(
+                        db=db,
+                        execution_id=task_record.execution_id,
+                        status="SUCCESS",
+                        result=final_result,
+                    )
+                    await _reconcile_parent_workflow_if_needed(db, task_record=task_record)
                 task_status = "success"
                 return final_result
 
@@ -222,11 +197,10 @@ async def _process_document(task_instance, asset_id: int):
             )
             old_chunk_ids = [int(item) for item in old_chunk_result.scalars().all()]
             previous_status = asset.status
-
-            # Mark as processing
-
             asset.status = "processing"
             asset.error_message = None
+            metadata["processing_started_at"] = time.time()
+            asset.extra_metadata = metadata
             await db.commit()
 
             new_chunk_ids: list[int] = []

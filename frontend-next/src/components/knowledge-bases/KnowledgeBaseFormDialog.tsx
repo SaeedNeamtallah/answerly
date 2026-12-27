@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 
 import { createProject } from "@/lib/api/projects";
+import { queryKeys } from "@/lib/api/queryKeys";
 import { ApiError } from "@/lib/api/client";
 
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
 const schema = z.object({
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(1, "Name is required"),
   description: z.string().optional(),
 });
 
@@ -42,7 +43,7 @@ export function KnowledgeBaseFormDialog({ trigger }: { trigger?: React.ReactNode
     mutationFn: createProject,
     onSuccess: () => {
       toast.success("Knowledge base created");
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       setOpen(false);
       form.reset();
     },
@@ -64,7 +65,9 @@ export function KnowledgeBaseFormDialog({ trigger }: { trigger?: React.ReactNode
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Create knowledge base</DialogTitle>
-          <DialogDescription>Backend projects remain the source of truth for this entity.</DialogDescription>
+          <DialogDescription>
+            Group your documents, FAQs, and policies so your bots can answer customer questions accurately.
+          </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
@@ -72,12 +75,12 @@ export function KnowledgeBaseFormDialog({ trigger }: { trigger?: React.ReactNode
         >
           <div className="space-y-2">
             <label className="text-sm font-medium">Name</label>
-            <Input {...form.register("name")} />
+            <Input placeholder="e.g. Support Policies" {...form.register("name")} />
             <p className="text-sm text-rose-600">{form.formState.errors.name?.message}</p>
           </div>
           <div className="space-y-2">
             <label className="text-sm font-medium">Description</label>
-            <Textarea rows={4} {...form.register("description")} />
+            <Textarea rows={4} placeholder="Describe what content this knowledge base covers..." {...form.register("description")} />
           </div>
           <Button type="submit" disabled={mutation.isPending}>
             {mutation.isPending ? <Loader2 className="size-4 animate-spin" /> : null}

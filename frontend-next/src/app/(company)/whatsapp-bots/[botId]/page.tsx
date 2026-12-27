@@ -1,20 +1,32 @@
 "use client";
 
 import Image from "next/image";
-import { useParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { MessageSquareText, ShieldCheck, TriangleAlert, MessageSquare, QrCode } from "lucide-react";
-
+import QRCode from "qrcode";
 import {
-  deleteWhatsAppIntegration,
-  getWhatsAppIntegration,
-  updateWhatsAppIntegration,
-  connectWhatsAppSession,
-  getWhatsAppSessionStatus,
-} from "@/lib/api/whatsappIntegrations";
+  ArrowLeft,
+  MessageSquare,
+  MessageSquareText,
+  QrCode,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
+
+import { getApiErrorMessage } from "@/lib/api/client";
 import { listConversations } from "@/lib/api/conversations";
 import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
+import { queryKeys } from "@/lib/api/queryKeys";
+import {
+  connectWhatsAppSession,
+  deleteWhatsAppIntegration,
+  getWhatsAppIntegration,
+  getWhatsAppSessionStatus,
+  updateWhatsAppIntegration,
+} from "@/lib/api/whatsappIntegrations";
 
 import { WhatsAppBotFormDrawer, type BotFormValues } from "@/components/whatsapp-bots/WhatsAppBotFormDrawer";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -26,20 +38,18 @@ import { LoadingState } from "@/components/shared/LoadingState";
 import { Button } from "@/components/ui/button";
 import { MetricCard } from "@/components/shared/MetricCard";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { getApiErrorMessage } from "@/lib/api/client";
-import QRCode from 'qrcode';
-import { useEffect, useState } from "react";
 
 function WhatsAppConnectionManager({ botId }: { botId: string }) {
   const queryClient = useQueryClient();
-  const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
+  const [qrState, setQrState] = useState<{ qr: string; url: string } | null>(null);
+  const previousStatusRef = useRef<string | undefined>(undefined);
 
   const statusQuery = useQuery({
-    queryKey: ["whatsappSessionStatus", botId],
+    queryKey: queryKeys.whatsappBots.status(botId),
     queryFn: () => getWhatsAppSessionStatus(Number(botId)),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      if (status === 'initializing' || status === 'qr_ready') return 3000;
+      if (status === "initializing" || status === "qr_ready") return 3000;
       return false;
     },
   });
@@ -48,7 +58,9 @@ function WhatsAppConnectionManager({ botId }: { botId: string }) {
     mutationFn: () => connectWhatsAppSession(Number(botId)),
     onSuccess: () => {
       toast.success("Connection process started");
-      queryClient.invalidateQueries({ queryKey: ["whatsappSessionStatus", botId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.status(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.detail(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.all });
     },
     onError: (error) => {
       toast.error(getApiErrorMessage(error, "Failed to start WhatsApp connection."));
@@ -56,19 +68,35 @@ function WhatsAppConnectionManager({ botId }: { botId: string }) {
   });
 
   useEffect(() => {
-    let isActive = true;
-    if (statusQuery.data?.qr) {
-      QRCode.toDataURL(statusQuery.data.qr).then((url) => {
-        if (isActive) {
-          setQrImageUrl(url);
-        }
-      });
+    const currentStatus = statusQuery.data?.status;
+    if (!currentStatus) return;
+    if (previousStatusRef.current && previousStatusRef.current !== currentStatus) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.detail(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.all });
     }
+    previousStatusRef.current = currentStatus;
+  }, [botId, queryClient, statusQuery.data?.status]);
+
+  useEffect(() => {
+    let isActive = true;
+    const rawQr = statusQuery.data?.qr;
+    if (!rawQr) {
+      return () => {
+        isActive = false;
+      };
+    }
+    QRCode.toDataURL(rawQr).then((url) => {
+      if (isActive) {
+        setQrState({ qr: rawQr, url });
+      }
+    });
     return () => {
       isActive = false;
     };
   }, [statusQuery.data?.qr]);
 
+  const qrImageUrl =
+    statusQuery.data?.qr && qrState?.qr === statusQuery.data.qr ? qrState.url : null;
   const status = statusQuery.data?.status;
 
   return (
@@ -77,28 +105,36 @@ function WhatsAppConnectionManager({ botId }: { botId: string }) {
         <QrCode className="size-5 text-slate-500" />
         <h3 className="font-semibold text-slate-900">WhatsApp Connection</h3>
       </div>
-      
-      {status === 'connected' ? (
+
+      {status === "connected" ? (
         <div className="bg-emerald-50 text-emerald-700 p-4 rounded-xl border border-emerald-100 flex items-center gap-3">
           <ShieldCheck className="size-5" />
           <p className="font-medium">WhatsApp is connected and ready to receive messages.</p>
         </div>
-      ) : status === 'qr_ready' && qrImageUrl ? (
+      ) : status === "qr_ready" && qrImageUrl ? (
         <div className="space-y-4">
           <p className="text-sm text-slate-600">Scan this QR code with your WhatsApp app to link your account.</p>
           <div className="flex justify-center p-4 bg-slate-50 rounded-xl border border-slate-100">
-            <Image src={qrImageUrl} alt="WhatsApp QR Code" width={256} height={256} unoptimized className="size-64 object-contain" />
+            <Image
+              src={qrImageUrl}
+              alt="WhatsApp QR Code"
+              width={256}
+              height={256}
+              unoptimized
+              className="size-64 object-contain"
+            />
           </div>
         </div>
-      ) : status === 'initializing' ? (
+      ) : status === "initializing" ? (
         <div className="text-sm text-slate-600 flex items-center gap-2">
           <div className="size-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
           Initializing session, please wait...
         </div>
-      ) : status === 'expired' || status === 'error' ? (
+      ) : status === "expired" || status === "error" ? (
         <div className="space-y-4">
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-            {statusQuery.data?.last_error || "The WhatsApp session could not be completed. Start a new connection and scan the fresh QR code."}
+            {statusQuery.data?.last_error ||
+              "The WhatsApp session could not be completed. Start a new connection and scan the fresh QR code."}
           </div>
           <Button onClick={() => connectMutation.mutate()} disabled={connectMutation.isPending}>
             {connectMutation.isPending ? "Starting..." : "Generate New QR Code"}
@@ -120,21 +156,22 @@ function WhatsAppConnectionManager({ botId }: { botId: string }) {
 
 export default function WhatsAppBotDetailPage() {
   const { botId } = useParams<{ botId: string }>();
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const botQuery = useQuery({
-    queryKey: ["whatsappIntegration", botId],
+    queryKey: queryKeys.whatsappBots.detail(botId),
     queryFn: () => getWhatsAppIntegration(Number(botId)),
   });
 
   const projectsQuery = useQuery({
-    queryKey: ["projects"],
+    queryKey: queryKeys.projects.all,
     queryFn: listProjects,
     select: normalizeProjectListResponse,
   });
 
   const conversationsQuery = useQuery({
-    queryKey: ["conversations", "whatsapp", botId],
+    queryKey: [...queryKeys.conversations.all, "whatsapp", botId],
     queryFn: () => listConversations(),
     select: (items) => items.filter((conversation) => String(conversation.whatsapp_integration_id) === botId),
   });
@@ -151,8 +188,11 @@ export default function WhatsAppBotDetailPage() {
       }),
     onSuccess: () => {
       toast.success("WhatsApp bot updated");
-      queryClient.invalidateQueries({ queryKey: ["whatsappIntegration", botId] });
-      queryClient.invalidateQueries({ queryKey: ["whatsappIntegrations"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.detail(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.all });
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to update WhatsApp bot"));
     },
   });
 
@@ -160,8 +200,11 @@ export default function WhatsAppBotDetailPage() {
     mutationFn: () => deleteWhatsAppIntegration(Number(botId)),
     onSuccess: () => {
       toast.success("WhatsApp bot deleted");
-      queryClient.invalidateQueries({ queryKey: ["whatsappIntegrations"] });
-      window.location.replace("/whatsapp-bots");
+      queryClient.invalidateQueries({ queryKey: queryKeys.whatsappBots.all });
+      router.push("/bots?channel=whatsapp");
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to delete WhatsApp bot"));
     },
   });
 
@@ -179,34 +222,58 @@ export default function WhatsAppBotDetailPage() {
 
   return (
     <div className="space-y-6 pb-10">
+      <div>
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/bots?channel=whatsapp">
+            <ArrowLeft className="size-4 mr-1.5" />
+            Back to Bots &amp; Channels
+          </Link>
+        </Button>
+      </div>
+
       <PageHeader
         eyebrow="WhatsApp bot"
         title={bot.name}
-        description={bot.phone_number ? bot.phone_number : "No phone number linked"}
+        description={bot.phone_number ? bot.phone_number : "No phone number linked yet"}
       />
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+
+      <div className="grid gap-4 md:grid-cols-3">
         <MetricCard title="Status" value={<StatusBadge status={bot.status} />} icon={<MessageSquare className="size-4" />} tone="info" />
         <MetricCard title="Conversations" value={conversations.length} icon={<MessageSquareText className="size-4" />} tone="default" />
-        <MetricCard title="Needs Human" value={escalated} icon={<TriangleAlert className="size-4" />} tone={escalated > 0 ? "warning" : "success"} />
+        <MetricCard
+          title="Needs Human"
+          value={escalated}
+          icon={<TriangleAlert className="size-4" />}
+          tone={escalated > 0 ? "warning" : "success"}
+        />
       </div>
-      
+
       <WhatsAppConnectionManager botId={botId} />
-      
+
       <div>
         <WhatsAppBotFormDrawer
           projects={projectsQuery.data || []}
           initialValues={bot}
           isPending={updateMutation.isPending}
           triggerLabel="Edit WhatsApp Bot"
-          onSubmit={(values) => updateMutation.mutate(values)}
+          onSubmit={(values) => updateMutation.mutateAsync(values)}
         />
       </div>
-      <ConversationList conversations={conversationsQuery.data || []} />
-      <DangerZone title="Danger zone" description="Deleting this integration also removes it from the dashboard and logs out any active session.">
+
+      <ConversationList conversations={conversations} />
+
+      <DangerZone
+        title="Danger zone"
+        description="Deleting this integration removes it from the workspace and logs out any active WhatsApp session."
+      >
         <ConfirmDialog
-          trigger={<Button variant="destructive">Delete bot</Button>}
+          trigger={
+            <Button variant="destructive" disabled={deleteMutation.isPending}>
+              Delete bot
+            </Button>
+          }
           title="Delete WhatsApp Bot"
-          description="This permanently removes the integration and session. You will need to re-scan a QR code if you create it again."
+          description="This permanently removes the integration and session. You will need to scan a new QR code if you create it again."
           variant="destructive"
           onConfirm={() => deleteMutation.mutate()}
         />

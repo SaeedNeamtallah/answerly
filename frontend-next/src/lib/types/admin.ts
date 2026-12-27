@@ -44,7 +44,9 @@ export interface AdminBotIntegration {
 export interface AdminConversation {
   id: number;
   owner_id: number;
-  bot_integration_id: number;
+  bot_integration_id: number | null;
+  whatsapp_integration_id?: number | null;
+  channel?: string | null;
   project_id: number;
   status: string;
   needs_human: boolean;
@@ -56,7 +58,8 @@ export interface AdminConversation {
 export interface AdminConversationMessage {
   id: number;
   owner_id: number;
-  bot_integration_id: number;
+  bot_integration_id: number | null;
+  whatsapp_integration_id?: number | null;
   conversation_id: number;
   sender_type: string;
   text: string;
@@ -68,6 +71,10 @@ export interface AdminConversationMessage {
 export interface AdminStatusReasonPayload {
   reason?: string;
   duration_minutes?: number;
+}
+
+export interface AdminRevokeSessionsResponse {
+  success: boolean;
 }
 
 export interface AdminObservabilityDashboard {

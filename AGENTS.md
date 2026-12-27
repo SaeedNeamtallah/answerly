@@ -6,7 +6,7 @@ This is the working map for agents in this repository. Read it before broad expl
 
 Primary goal: save tokens by searching first, using the code-review graph for structure, and recording durable repo knowledge here instead of rediscovering it every turn.
 
-Last refreshed: 2026-10-19 after architecture consolidation, redundant file cleanup, and repository tree synchronization.
+Last refreshed: 2026-12-03 after frontend route consolidation (25 routes), unified `/bots` channels hub, and auth/shell hardening.
 
 ## Workflow
 
@@ -137,10 +137,10 @@ The repository root is kept strictly clean and minimal. Loose scripts, one-off p
   - `backend/legacy_telegram_bot/`: Optional legacy single-bot implementation.
   - `backend/security/`: Authentication, JWT tokens, IP extraction, and access control.
   - `backend/monitoring/`: Prometheus metrics definitions.
-- `frontend-next/`: Production Next.js 14 App Router UI (port `3001`):
-  - `src/app/(auth)`: Login and registration views.
-  - `src/app/(company)`: Knowledge base, bot integrations, customer conversations dashboard.
-  - `src/app/(admin)`: Platform owner administration and observability dashboards.
+- `frontend-next/`: Production Next.js 16 App Router UI (port `3001`, 25 consolidated routes):
+  - `src/app/(auth)`: Login, signup, forgot-password, and reset-password views.
+  - `src/app/(company)`: Company workspace (`/dashboard`, `/knowledge-bases`, `/smart-chat`, unified `/bots` hub, `/telegram-bots/[botId]`, `/whatsapp-bots/[botId]`, `/conversations`, `/security`, `/account`).
+  - `src/app/(admin)`: Platform owner administration (`/admin`, `/admin/companies`, `/admin/bots`, `/admin/conversations`, `/admin/observability`, `/admin/settings`).
   - `src/lib/api/`: Typed API client methods and TanStack query keys.
 - `docker/`: Container orchestration files:
   - `backend.Dockerfile`: FastAPI backend production container image.
@@ -154,7 +154,7 @@ The repository root is kept strictly clean and minimal. Loose scripts, one-off p
 - `infra/azure/`: Production Azure Container Apps infrastructure:
   - `main.bicep`, `main.json`, `main.example.bicepparam`: Azure deployment templates.
 - `scripts/`: Operational, automation, and tooling scripts:
-  - `scripts/admin/`: User and database administrative tasks (`create_owner.py`, `create_sec_eng.py`, `check_user.py`, `list_users.py`, `reset_password.py`, `delete_all_except_ownersaeed.py`, `fix_owner.py`).
+  - `scripts/admin/`: User and database administrative tasks (`create_owner.py`, `create_sec_eng.py`, `check_user.py`, `list_users.py`, `reset_password.py`).
   - `scripts/deploy/`: Azure deployment and webhook synchronizers (`azure-deploy.ps1`, `sync-telegram-webhooks.ps1`, `run_on_azure.py`, `exclude.txt`).
   - `scripts/dev/`: Local Windows development runners (`run_hybrid_dev.bat` for fast live-reload hybrid dev, `setup.bat`, `start.bat`, `newstart.bat`, `stop.bat`, `load_env.ps1`, `parse_env.py`).
 
@@ -170,7 +170,7 @@ The repository root is kept strictly clean and minimal. Loose scripts, one-off p
   - `uploads/config/`: Live JSON configurations (`app_config.json`, `bot_config.json`).
   - `uploads/documents/`: Ingested document files for RAG pipelines.
   - `uploads/logs/`: Application, task, and probe log files.
-- `whatsapp-bridge/`: Baileys Node.js microservice bridge for WhatsApp customer integration.
+- `whatsapp-bridge/`: Baileys Node.js microservice bridge for WhatsApp customer integration. `src/inboundQueue.ts` persists incoming callbacks. `test/inboundQueue.test.cjs` covers replay after an outage and restart.
 - `scratch/`: Local diagnostic scripts and temporary testing utilities (gitignored).
 
 ```mermaid
@@ -196,6 +196,7 @@ Backend:
 
 - `backend/main.py` includes health, projects, documents, query, stats, security, incidents, admin users, admin console, admin observability, bot integrations, conversations, Telegram webhook, bot config, app config, and auth routers.
 - Health endpoints in code: `/`, `/health`, `/health/live`, `/health/full`, `/metrics`.
+- Readiness endpoints return HTTP 503 on failure. /health/full includes the worker in readiness and reports embedding health separately.
 - Admin observability endpoints: `/admin/observability/dashboards`, `/admin/observability/summary`.
 
 Frontend:
@@ -225,6 +226,7 @@ Frontend:
 Rules:
 
 - Document processing must go through Celery tasks. `DocumentController.process_document()` is a deprecated guard and should not become a route path again.
+- A committed `uploaded` asset is durable processing intent. The upload returns the saved asset if the first Celery publish fails. Beat runs `backend.tasks.maintenance.recover_uploaded_documents` to redispatch aged uploads. Workers claim the asset row before indexing to avoid concurrent processing.
 - Fresh pgvector embedding writes must use the same worker transaction/session that flushed new chunks, and row updates must be verified.
 - Retries/failures must clear stale vectors for the current asset before rebuilding.
 
@@ -243,6 +245,8 @@ Rules:
 - Preserve `owner_id` and `project_id` scoping through vector metadata/search.
 - Query infra failures should surface sanitized `503` style failures, not fake successful fallback answers.
 - Runtime retrieval flags live in `backend/runtime_config.py`.
+- Projects with an active knowledge release filter allowed asset IDs before vector ranking. Legacy projects use their existing retrieval scope until first publication.
+- The generation policy applies bounded retry and a process-local circuit breaker. Fallback model, economy model and answer caching are opt-in.
 - Answer generation output is capped by `ANSWER_MAX_TOKENS`; do not raise it back to provider-breaking values.
 
 ### Production Telegram Customer Query
@@ -265,7 +269,8 @@ Rules:
 - Production webhook registration is centralized in `BotIntegrationService.register_webhook()`.
 - After changing `PUBLIC_WEBHOOK_BASE_URL` or binding Azure custom domains, run `python -m backend.scripts.sync_telegram_webhooks --json` or `scripts/deploy/sync-telegram-webhooks.ps1`.
 - Smoke tests that expect inline Telegram sends or inline answer generation are stale; current behavior is quick webhook ack, async query task, then durable outbox.
-- Manual agent replies are saved as pending messages and delivered by the same outbox worker.
+- Accepted customer messages are the durable reply inbox. backend/tasks/reply_recovery.py reconciles missed publishes and expired work for both channels. Reply workers fence stale claims before saving drafts or replies.
+- Manual agent replies accept an optional Idempotency-Key. Outbox separates leased, sending, and uncertain states. Operators resolve uncertain delivery and approve held replies from the conversation thread.
 - Outbox retries use `delivery_next_attempt_at` with exponential backoff configured by `TELEGRAM_OUTBOX_RETRY_BASE_SECONDS` and `TELEGRAM_OUTBOX_RETRY_MAX_SECONDS`.
 - Group, supergroup, and channel messages (chat_type in ["group", "supergroup", "channel"] or negative chat_id) are strictly rejected and skipped at webhook ingress, query generation, and outbox delivery layers.
 
@@ -280,7 +285,9 @@ Rules:
 
 Rules:
 
-- WhatsApp session files live in the bridge `WHATSAPP_SESSION_DIR` volume; Docker sets it to `/app/sessions`.
+- WhatsApp ingress deduplicates IDs at PostgreSQL and checks persisted customer blocking. Owner-scoped channel policy can pause either integration and hold future bot replies for human review.
+- Production bridge callbacks and session management require the shared WHATSAPP_WEBHOOK_SECRET. Compose sets the internal bridge URL.
+- WhatsApp session files and the bridge's `.inbound-queue/` live in the `WHATSAPP_SESSION_DIR` volume; Docker sets it to `/app/sessions`. The bridge saves inbound callbacks to disk before delivery and retries with the original message ID across restarts until FastAPI acknowledges them. Temporarily unavailable integrations return 503 to preserve queued callbacks.
 - Bridge endpoint is configurable via `WHATSAPP_BRIDGE_URL` (default `http://127.0.0.1:3002` for hybrid dev, overridden to `http://whatsapp_bridge:3002` in Docker container stack). Never hardcode the bridge URL.
 - Bridge callback back to FastAPI is configured via `BACKEND_URL` in `whatsapp-bridge/.env` (`http://127.0.0.1:8000` in dev, `http://backend:8000` in Docker).
 - Hybrid dev runner (`scripts/dev/run_hybrid_dev.bat`) starts PostgreSQL, Redis, RabbitMQ, Qdrant in Docker, followed by FastAPI backend, Celery worker, Celery beat scheduler, WhatsApp Baileys bridge (port 3002), and Next.js frontend (port 3001).
@@ -314,10 +321,9 @@ Rules:
 - Unknown Alembic revision auto-stamping is local/dev recovery only; production must fail closed.
 - Local compose should publish backend/local tooling on `127.0.0.1` unless deliberately deployed behind auth/proxy.
 - Never hardcode secrets or local infrastructure credentials into MCP configs, frontend code, docs, or examples.
-- **Deployment Credentials Note**: When updating the deployment, ensure `ownersaeed` (platform_owner) and `securitysaeed` (security_engineer) are created/updated in the DB.
-  - Username/Password for Owner: `ownersaeed` / `SaeedOwnerSecure2026!`
-  - Username/Password for Security: `securitysaeed` / `SaeedSecuritySecure2026!`
-  - Ensure env variables `PLATFORM_OWNER_USERNAME=ownersaeed` and `SECURITY_CYBERSECURITY_ENGINEER_USERNAMES=securitysaeed` are configured on the container apps.
+- Provision operator accounts explicitly using scripts/admin/create_owner.py. Startup does not create or reset a privileged account. Remove and rotate any credentials exposed by historical scripts. Use configured PLATFORM_OWNER_USERNAME and SECURITY_CYBERSECURITY_ENGINEER_USERNAMES for designated operators.
+- User JWTs carry a session version enforced against the database. POST /admin/users/{id}/revoke-sessions invalidates old tokens and writes an audit record.
+
 
 ## Frontend Rules
 
@@ -337,11 +343,16 @@ Active feature: `specs/003-frontend-ui-upgrade`.
 
 Important frontend files:
 
+- Consolidated 25-route structure:
+  - Root/Auth/System (6): `/`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/forbidden`.
+  - Company workspace (11): `/dashboard` (absorbs onboarding checklist), `/knowledge-bases`, `/knowledge-bases/[projectId]`, `/smart-chat`, `/bots` (unified Telegram + WhatsApp channels hub), `/telegram-bots/[botId]`, `/whatsapp-bots/[botId]`, `/conversations`, `/conversations/[conversationId]`, `/security`, `/account`.
+  - Admin console (8): `/admin` (absorbs platform stats), `/admin/companies` (absorbs role management), `/admin/companies/[companyId]`, `/admin/bots` (absorbs bot error filtering via `?filter=errors`), `/admin/conversations`, `/admin/conversations/[conversationId]`, `/admin/observability`, `/admin/settings` (absorbs global AI provider settings).
+  - Legacy redirects in `frontend-next/next.config.ts`: `/onboarding -> /dashboard`, `/ai-settings -> /admin/settings`, `/telegram-bots -> /bots?channel=telegram`, `/whatsapp-bots -> /bots?channel=whatsapp`, `/admin/stats -> /admin`, `/admin/roles -> /admin/companies`, `/admin/errors -> /admin/bots?filter=errors`.
 - Routes: `frontend-next/src/app/(auth)`, `(company)`, `(admin)`.
 - API clients: `frontend-next/src/lib/api/*`.
 - Query keys: `frontend-next/src/lib/api/queryKeys.ts`.
 - Auth store: `frontend-next/src/store/auth-store.ts`.
-- Layout: `frontend-next/src/components/layout/*`.
+- Layout: `frontend-next/src/components/layout/*` (`AppShell` switches to admin nav when `platform_owner` visits `/security`; `Sidebar` provides a real workspace switcher for `platform_owner` and uses `canAccessSecurityCenter` across desktop and `MobileNav`).
 - Shared UI: `frontend-next/src/components/shared/*`, `frontend-next/src/components/ui/*`.
 - Binding audit: `scripts/tools/frontend_backend_binding_audit.py`.
 - E2E setup: `frontend-next/playwright.config.ts`, `frontend-next/tests/e2e/`.
@@ -358,6 +369,7 @@ Main SQLAlchemy models in `backend/database/models.py`:
 
 - `User`
 - `Project`
+- `KnowledgeRelease`
 - `Asset`
 - `Chunk`
 - `BotIntegration`
@@ -372,6 +384,7 @@ Main SQLAlchemy models in `backend/database/models.py`:
 - `ConversationMessage`
 - `CeleryTaskExecution`
 - `SecurityEventRecord`
+- `AuditLog`
 
 Storage notes:
 
@@ -381,6 +394,7 @@ Storage notes:
 - `celery_task_executions` tracks durable ownership/workflow metadata by `celery_task_id`.
 - Runtime config lives under `uploads/config/`; root `app_config.json` and `bot_config.json` are legacy/bootstrap copies.
 - Persisted security events live in `security_events`; records include `is_simulation`, `delivery_status`, retention-aware indexes, and redacted metadata in dashboard/export responses. Retention defaults to `SECURITY_EVENT_RETENTION_DAYS=180`.
+- Knowledge release membership and active pointers live in knowledge_releases and projects. The session version, WhatsApp inbox index, integration policy and review fields are in migration 20261127_01.
 - Alembic runtime files live under `backend/alembic/`.
 
 ## Provider And Monitoring Map
@@ -416,7 +430,8 @@ Monitoring:
 - Frontend URL: `http://localhost:3001/login`
 - Prometheus: `http://localhost:9090`
 - Grafana: `http://localhost:3000`
-- Azure production deploy: `scripts/deploy/azure-deploy.ps1 -ResourceGroup <rg>` for default Azure Container Apps hostnames, or add `-RootDomain <domain> -BindCustomDomains` after DNS is ready. Azure uses Managed Redis; pass `-RedisLocation <region>` if the app region does not support it.
+- Resilience runbook: docs/notes/production-resilience-runbook.md. Azure worker scaling uses KEDA Redis-list rules. PostgreSQL HA is opt-in with an eligible SKU.
+- Azure production deploy: `scripts/deploy/azure-deploy.ps1 -ResourceGroup <rg>` for default Azure Container Apps hostnames, or add `-RootDomain <domain> -BindCustomDomains` after DNS is ready. The deployed Bicep provisions Redis as an internal single-replica Container App.
 - Local compose nginx is HTTP-only on `127.0.0.1:80`; it no longer requires local Let's Encrypt files or redirects to HTTPS.
 - Compose health gates Redis, backend, frontend, and nginx startup so `/api` proxying waits for backend readiness.
 - FastAPI startup Alembic migrations are serialized with a PostgreSQL advisory lock in `backend/database/connection.py` to avoid multi-worker migration races.
@@ -509,7 +524,8 @@ WhatsApp SaaS:
 - `backend/services/customer_bot_query_service.py`
 - `backend/tasks/whatsapp_query.py`
 - `backend/tasks/whatsapp_outbox.py`
-- `frontend-next/src/app/(company)/whatsapp-bots/*`
+- `frontend-next/src/app/(company)/bots/page.tsx`
+- `frontend-next/src/app/(company)/whatsapp-bots/[botId]/page.tsx`
 
 Admin/observability:
 
@@ -544,6 +560,8 @@ Update immediately when:
 Keep updates compact, path-based, and code-grounded.
 
 ## Developer Rules & Pitfalls
+
+- Historical review evidence: docs/reports/project-review-2026-10-27.md. Startup credential resets, reply recovery, WhatsApp blocking, bridge build and bridge auth were addressed in specs/009-production-resilience. Validate live deployments with docs/notes/production-resilience-runbook.md.
 
 - **Celery Auto-Reload Issue**:
   - **Problem**: When changing backend code that runs inside Celery background tasks (such as `whatsapp_query.py`, `telegram_query.py`, or `answer_service.py`), the changes do not take effect immediately because Celery workers do not auto-reload like FastAPI does with `uvicorn --reload`. This leads to confusion where fixes appear not to work.

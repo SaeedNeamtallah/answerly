@@ -27,7 +27,7 @@ export function UploadDocumentCard({
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          Files are uploaded to the backend and must be processed through Celery tasks only.
+          Upload PDF, DOCX, or TXT files. Uploaded documents are automatically queued for background processing.
         </p>
         <input
           ref={inputRef}
@@ -38,6 +38,7 @@ export function UploadDocumentCard({
             if (file) {
               onSelect(file);
             }
+            event.target.value = "";
           }}
         />
         <Button onClick={() => inputRef.current?.click()} disabled={isUploading}>

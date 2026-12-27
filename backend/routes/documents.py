@@ -11,6 +11,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime
 from backend.database import get_db
 from backend.database.models import User
+from backend.services.knowledge_release_service import KnowledgeConflict
 from backend.controllers.document_controller import DocumentController
 from backend.controllers.project_controller import ProjectController
 from backend.tasks.file_processing import process_document_task
@@ -280,17 +281,22 @@ async def upload_document(
             ip_address=client_ip,
         )
 
-        # Dispatch processing to Celery worker
-        task = process_document_task.delay(asset_id=asset.id)
-        await record_task_owner(
-            db,
-            task_id=task.id,
-            owner_id=current_user.id,
-            task_name="backend.tasks.file_processing.process_document_task",
-            task_args={"asset_id": asset.id},
-        )
+        response = AssetResponse.model_validate(asset)
+        # The committed uploaded asset remains eligible for Beat recovery.
+        try:
+            task = process_document_task.apply_async(kwargs={"asset_id": response.id}, retry=False)
+        except Exception:
+            logger.warning("Document processing wake-up failed for asset %s; recovery will retry", response.id)
+        else:
+            await record_task_owner(
+                db,
+                task_id=task.id,
+                owner_id=current_user.id,
+                task_name="backend.tasks.file_processing.process_document_task",
+                task_args={"asset_id": response.id},
+            )
 
-        return asset
+        return response
 
     except HTTPException:
         raise
@@ -493,6 +499,8 @@ async def delete_document(
         if not deleted:
             raise HTTPException(status_code=403, detail="Forbidden")
         return None
+    except KnowledgeConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception:

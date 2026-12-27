@@ -53,7 +53,7 @@ export function MetricCard({
               <span>{trend}</span>
             </div>
           ) : null}
-          <span className="text-slate-400">{hint || "vs yesterday"}</span>
+          {hint ? <span className="text-slate-400">{hint}</span> : null}
         </div>
       )}
     </div>

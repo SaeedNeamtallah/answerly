@@ -4,6 +4,7 @@ Handles query processing and similarity search.
 """
 from typing import List, Dict, Any, Optional, Tuple
 from backend.services.embedding_service import EmbeddingService
+from backend.services.knowledge_release_service import get_active_assets
 from backend.providers.vectordb.factory import VectorDBProviderFactory
 from backend.providers.llm.factory import LLMProviderFactory
 from backend.runtime_config import get_runtime_value
@@ -11,6 +12,7 @@ from backend.config import settings
 from backend.database.connection import async_session_maker
 from backend.database.models import Chunk, Project
 from sqlalchemy import select
+import asyncio
 import logging
 import re
 
@@ -26,7 +28,6 @@ class QueryService:
         """Initialize query service."""
         self.embedding_service = EmbeddingService()
         self.vector_db = VectorDBProviderFactory.create_provider()
-        self.rewrite_provider = LLMProviderFactory.create_provider()
         logger.info("Query service initialized")
     
     async def search_similar_chunks(
@@ -51,6 +52,11 @@ class QueryService:
             List of similar chunks with metadata
         """
         try:
+            async with async_session_maker() as db:
+                asset_ids = await get_active_assets(db, owner_id, project_id)
+            if asset_ids is not None and (not asset_ids or (asset_id is not None and asset_id not in asset_ids)):
+                return []
+
             query_text = query
             if get_runtime_value("query_rewrite_enabled", settings.query_rewrite_enabled):
                 query_text = await self._rewrite_query(query)
@@ -63,8 +69,10 @@ class QueryService:
                 'owner_id': owner_id,
                 'project_id': project_id,
             }
-            if asset_id:
+            if asset_id is not None:
                 filter_dict['asset_id'] = asset_id
+            elif asset_ids is not None:
+                filter_dict['asset_ids'] = asset_ids
             
             candidate_k = get_runtime_value("retrieval_candidate_k", settings.retrieval_candidate_k)
             candidate_k = max(int(candidate_k or top_k), top_k)
@@ -180,10 +188,10 @@ class QueryService:
         )
 
         try:
-            rewritten = await self.rewrite_provider.generate_text(
-                prompt=prompt,
-                temperature=0.2,
-                max_tokens=200
+            provider = LLMProviderFactory.create_provider()
+            rewritten = await asyncio.wait_for(
+                provider.generate_text(prompt=prompt, temperature=0.2, max_tokens=200),
+                timeout=min(4, settings.llm_attempt_timeout_seconds),
             )
             rewritten = rewritten.strip().strip('"')
             return rewritten if rewritten else query

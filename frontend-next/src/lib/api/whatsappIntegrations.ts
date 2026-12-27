@@ -5,14 +5,16 @@ export interface WhatsAppIntegration {
   owner_id: number;
   project_id: number;
   name: string;
-  phone_number?: string;
+  phone_number?: string | null;
   session_id: string;
   status: string;
   show_sources_to_customer: boolean;
   human_handoff_enabled: boolean;
-  fallback_message?: string;
-  system_prompt?: string;
-  last_error?: string;
+  security_paused?: boolean;
+  review_required?: boolean;
+  fallback_message?: string | null;
+  system_prompt?: string | null;
+  last_error?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -45,6 +47,8 @@ export interface SessionStatus {
 export const getWhatsAppIntegrations = async (): Promise<WhatsAppIntegration[]> => {
   return apiRequest('/whatsapp-integrations');
 };
+
+export const listWhatsAppIntegrations = getWhatsAppIntegrations;
 
 export const createWhatsAppIntegration = async (data: CreateWhatsAppIntegrationRequest): Promise<WhatsAppIntegration> => {
   return apiRequest('/whatsapp-integrations', {

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -29,6 +30,10 @@ MESSAGE_SENDER_TYPES = {"customer", "bot", "agent", "system", "error"}
 
 class ConversationError(ValueError):
     """Validation error for conversation operations."""
+
+
+class ConversationConflict(ConversationError):
+    """A request conflicts with the current message state."""
 
 
 class ConversationService:
@@ -77,20 +82,28 @@ class ConversationService:
             TelegramCustomer.bot_integration_id == integration.id,
             TelegramCustomer.chat_id == chat_id_text,
         )
-        result = await db.execute(stmt)
-        customer = result.scalar_one_or_none()
+        locked = stmt.with_for_update()
+        customer = (await db.execute(locked)).scalar_one_or_none()
         if customer is None:
-            customer = TelegramCustomer(
-                owner_id=integration.owner_id,
-                bot_integration_id=integration.id,
-                chat_id=chat_id_text,
+            await db.execute(
+                insert(TelegramCustomer).values(
+                    owner_id=integration.owner_id, bot_integration_id=integration.id, chat_id=chat_id_text,
+                ).on_conflict_do_nothing(index_elements=["bot_integration_id", "chat_id"])
             )
+            customer = (await db.execute(locked)).scalar_one()
 
-        customer.telegram_user_id = sanitize_text(telegram_user.get("id"), max_length=64, strip_html=True, allow_newlines=False) or None
-        customer.username = sanitize_text(telegram_user.get("username"), max_length=120, strip_html=True, allow_newlines=False) or None
-        customer.first_name = sanitize_text(telegram_user.get("first_name"), max_length=120, strip_html=True, allow_newlines=False) or None
-        customer.last_name = sanitize_text(telegram_user.get("last_name"), max_length=120, strip_html=True, allow_newlines=False) or None
-        customer.language_code = sanitize_text(telegram_user.get("language_code"), max_length=16, strip_html=True, allow_newlines=False) or None
+        fields = (
+            ("id", "telegram_user_id", 64),
+            ("username", "username", 120),
+            ("first_name", "first_name", 120),
+            ("last_name", "last_name", 120),
+            ("language_code", "language_code", 16),
+        )
+        for incoming_key, field, limit in fields:
+            if incoming_key in telegram_user and telegram_user[incoming_key] is not None:
+                value = sanitize_text(telegram_user[incoming_key], max_length=limit, strip_html=True, allow_newlines=False)
+                if value:
+                    setattr(customer, field, value)
         customer.last_seen_at = self._now()
         db.add(customer)
         await db.flush()
@@ -108,16 +121,20 @@ class ConversationService:
             WhatsAppCustomer.whatsapp_integration_id == integration.id,
             WhatsAppCustomer.phone_number == phone_number,
         )
-        result = await db.execute(stmt)
-        customer = result.scalar_one_or_none()
+        locked = stmt.with_for_update()
+        customer = (await db.execute(locked)).scalar_one_or_none()
         if customer is None:
-            customer = WhatsAppCustomer(
-                owner_id=integration.owner_id,
-                whatsapp_integration_id=integration.id,
-                phone_number=phone_number,
+            await db.execute(
+                insert(WhatsAppCustomer).values(
+                    owner_id=integration.owner_id, whatsapp_integration_id=integration.id, phone_number=phone_number,
+                ).on_conflict_do_nothing(index_elements=["whatsapp_integration_id", "phone_number"])
             )
+            customer = (await db.execute(locked)).scalar_one()
 
-        customer.name = sanitize_text(name, max_length=120, strip_html=True, allow_newlines=False) or None
+        if name is not None:
+            clean_name = sanitize_text(name, max_length=120, strip_html=True, allow_newlines=False)
+            if clean_name:
+                customer.name = clean_name
         customer.last_seen_at = self._now()
         db.add(customer)
         await db.flush()
@@ -244,11 +261,13 @@ class ConversationService:
         if sender_type not in MESSAGE_SENDER_TYPES:
             raise ConversationError("Unsupported message sender type")
 
+        integration_id = int(integration.id)
+        customer_id = int(customer.id) if customer and customer.id is not None else 0
         if sender_type == "customer":
             existing = await self.find_existing_customer_message(
                 db,
-                integration_id=integration.id,
-                customer_id=int(customer.id) if customer else 0,
+                integration_id=integration_id,
+                customer_id=customer_id,
                 telegram_update_id=telegram_update_id,
                 telegram_message_id=telegram_message_id,
             )
@@ -257,9 +276,9 @@ class ConversationService:
 
         message = ConversationMessage(
             owner_id=integration.owner_id,
-            bot_integration_id=integration.id,
+            bot_integration_id=integration_id,
             conversation_id=conversation.id,
-            telegram_customer_id=customer.id if customer else conversation.telegram_customer_id,
+            telegram_customer_id=customer_id if customer else conversation.telegram_customer_id,
             sender_type=sender_type,
             agent_user_id=agent_user_id,
             text=self._clean_message_text(text),
@@ -274,16 +293,24 @@ class ConversationService:
         conversation.last_message_at = self._now()
         if sender_type == "error":
             conversation.last_error = message.text[:1000]
-        db.add(message)
-        db.add(conversation)
+        use_savepoint = callable(getattr(db, "begin_nested", None))
         try:
-            await db.flush()
+            if use_savepoint:
+                async with db.begin_nested():
+                    db.add(message)
+                    db.add(conversation)
+                    await db.flush()
+            else:
+                db.add(message)
+                db.add(conversation)
+                await db.flush()
         except IntegrityError:
-            await db.rollback()
+            if not use_savepoint:
+                await db.rollback()
             existing = await self.find_existing_customer_message(
                 db,
-                integration_id=integration.id,
-                customer_id=int(customer.id) if customer else 0,
+                integration_id=integration_id,
+                customer_id=customer_id,
                 telegram_update_id=telegram_update_id,
                 telegram_message_id=telegram_message_id,
             )
@@ -311,11 +338,13 @@ class ConversationService:
         if sender_type not in MESSAGE_SENDER_TYPES:
             raise ConversationError("Unsupported message sender type")
 
+        integration_id = int(integration.id)
+        customer_id = int(customer.id) if customer and customer.id is not None else 0
         if sender_type == "customer" and whatsapp_message_id:
             existing = await self.find_existing_whatsapp_message(
                 db,
-                integration_id=integration.id,
-                customer_id=int(customer.id) if customer else 0,
+                integration_id=integration_id,
+                customer_id=customer_id,
                 whatsapp_message_id=whatsapp_message_id,
             )
             if existing is not None:
@@ -323,9 +352,9 @@ class ConversationService:
 
         message = ConversationMessage(
             owner_id=integration.owner_id,
-            whatsapp_integration_id=integration.id,
+            whatsapp_integration_id=integration_id,
             conversation_id=conversation.id,
-            whatsapp_customer_id=customer.id if customer else conversation.whatsapp_customer_id,
+            whatsapp_customer_id=customer_id if customer else conversation.whatsapp_customer_id,
             sender_type=sender_type,
             agent_user_id=agent_user_id,
             text=self._clean_message_text(text),
@@ -339,17 +368,25 @@ class ConversationService:
         conversation.last_message_at = self._now()
         if sender_type == "error":
             conversation.last_error = message.text[:1000]
-        db.add(message)
-        db.add(conversation)
+        use_savepoint = callable(getattr(db, "begin_nested", None))
         try:
-            await db.flush()
+            if use_savepoint:
+                async with db.begin_nested():
+                    db.add(message)
+                    db.add(conversation)
+                    await db.flush()
+            else:
+                db.add(message)
+                db.add(conversation)
+                await db.flush()
         except IntegrityError:
-            await db.rollback()
+            if not use_savepoint:
+                await db.rollback()
             if sender_type == "customer" and whatsapp_message_id:
                 existing = await self.find_existing_whatsapp_message(
                     db,
-                    integration_id=integration.id,
-                    customer_id=int(customer.id) if customer else 0,
+                    integration_id=integration_id,
+                    customer_id=customer_id,
                     whatsapp_message_id=whatsapp_message_id,
                 )
                 if existing is not None:
@@ -460,6 +497,17 @@ class ConversationService:
         refreshed = await self.get_conversation(db, owner_id=owner_id, conversation_id=conversation_id)
         return refreshed or conversation
 
+    @staticmethod
+    def _wake_outbox(is_whatsapp: bool) -> None:
+        try:
+            if is_whatsapp:
+                from backend.tasks.whatsapp_outbox import deliver_pending_messages
+            else:
+                from backend.tasks.telegram_outbox import deliver_pending_messages
+            deliver_pending_messages.apply_async(retry=False, retry_policy={"max_retries": 0}, ignore_result=True)
+        except Exception:
+            pass
+
     async def manual_reply(
         self,
         db: AsyncSession,
@@ -468,7 +516,25 @@ class ConversationService:
         conversation_id: int,
         agent_user_id: int,
         text: str,
+        request_key: str | None = None,
     ) -> ConversationMessage:
+        if request_key is not None:
+            lock = await db.scalar(select(Conversation.id).where(
+                Conversation.id == conversation_id, Conversation.owner_id == owner_id,
+            ).with_for_update())
+            if lock is None:
+                raise ConversationError("Conversation not found")
+            prior = await db.scalar(select(ConversationMessage).where(
+                ConversationMessage.owner_id == owner_id,
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.agent_user_id == agent_user_id,
+                ConversationMessage.operator_request_key == request_key,
+            ))
+            if prior is not None:
+                if prior.text != self._clean_message_text(text):
+                    raise ConversationConflict("This idempotency key already identifies a different message")
+                return prior
+
         conversation = await self.get_conversation(db, owner_id=owner_id, conversation_id=conversation_id)
         if conversation is None:
             raise ConversationError("Conversation not found")
@@ -502,6 +568,35 @@ class ConversationService:
                 text=text,
                 delivery_status="pending",
             )
+        message.operator_request_key = request_key
+        is_whatsapp = conversation.channel == "whatsapp"
         await db.commit()
         await db.refresh(message)
+        self._wake_outbox(is_whatsapp)
         return message
+
+
+    async def resolve_message(
+        self, db: AsyncSession, *, owner_id: int, conversation_id: int, message_id: int, action: str,
+    ) -> ConversationMessage:
+        item = await db.scalar(select(ConversationMessage).where(
+            ConversationMessage.id == message_id, ConversationMessage.owner_id == owner_id,
+            ConversationMessage.conversation_id == conversation_id,
+        ).with_for_update())
+        if item is None:
+            raise ConversationError("Message not found")
+        transitions = {
+            "approve": ("review", "pending"),
+            "reject": ("review", "failed"),
+            "confirm_sent": ("uncertain", "sent"),
+            "dismiss": ("uncertain", "failed"),
+        }
+        before, after = transitions[action]
+        if item.delivery_status != before:
+            raise ConversationConflict("The message is no longer in a state that allows this action")
+        item.delivery_status = after
+        await db.commit()
+        await db.refresh(item)
+        if action == "approve":
+            self._wake_outbox(item.whatsapp_integration_id is not None)
+        return item

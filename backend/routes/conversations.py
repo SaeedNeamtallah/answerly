@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
 from backend.database.models import Conversation, ConversationMessage, User
 from backend.security.auth import require_company_dashboard_access
-from backend.services.conversation_service import ConversationError, ConversationService
+from backend.services.conversation_service import ConversationConflict, ConversationError, ConversationService
 from backend.services.telegram_api_service import TelegramAPIError
 from backend.services.token_crypto_service import SecretConfigurationError
 
@@ -52,6 +52,7 @@ class ConversationMessageResponse(BaseModel):
     text: str
     agent_user_id: Optional[int]
     telegram_message_id: Optional[str]
+    delivery_status: str
     answer_sources_json: Optional[list[dict[str, Any]]] = None
     retrieval_metadata_json: Optional[dict[str, Any]] = None
     created_at: datetime
@@ -116,6 +117,7 @@ def _serialize_message(message: ConversationMessage) -> ConversationMessageRespo
         text=str(message.text),
         agent_user_id=message.agent_user_id,
         telegram_message_id=message.telegram_message_id,
+        delivery_status=message.delivery_status or "none",
         answer_sources_json=message.answer_sources_json,
         retrieval_metadata_json=message.retrieval_metadata_json,
         created_at=message.created_at,
@@ -127,6 +129,8 @@ def _map_conversation_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=503, detail="Bot token encryption is not configured")
     if isinstance(exc, TelegramAPIError):
         return HTTPException(status_code=502, detail="Telegram delivery failed")
+    if isinstance(exc, ConversationConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, ConversationError):
         status_code = 404 if "not found" in str(exc).lower() else 400
         return HTTPException(status_code=status_code, detail=str(exc))
@@ -190,6 +194,7 @@ async def list_conversation_messages(
 async def manual_reply(
     conversation_id: int,
     payload: ManualReplyRequest,
+    request_key: Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)] = None,
     current_user: User = Depends(require_company_dashboard_access),
     db: AsyncSession = Depends(get_db),
     service: ConversationService = Depends(get_conversation_service),
@@ -201,8 +206,31 @@ async def manual_reply(
             conversation_id=conversation_id,
             agent_user_id=current_user.id,
             text=payload.text,
+            request_key=request_key,
         )
         return _serialize_message(message)
+    except Exception as exc:
+        raise _map_conversation_error(exc) from exc
+
+
+class MessageResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["approve", "reject", "confirm_sent", "dismiss"]
+
+
+@router.post("/{conversation_id}/messages/{message_id}/resolve", response_model=ConversationMessageResponse)
+async def resolve_message(
+    conversation_id: int, message_id: int, payload: MessageResolution,
+    current_user: User = Depends(require_company_dashboard_access),
+    db: AsyncSession = Depends(get_db),
+    service: ConversationService = Depends(get_conversation_service),
+):
+    try:
+        item = await service.resolve_message(
+            db, owner_id=current_user.id, conversation_id=conversation_id, message_id=message_id, action=payload.action,
+        )
+        return _serialize_message(item)
     except Exception as exc:
         raise _map_conversation_error(exc) from exc
 

@@ -3,11 +3,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Shield, Search, Eye } from "lucide-react";
+import { Shield, Eye } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -20,7 +19,6 @@ import { incidentsApi } from "@/lib/api/incidents";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { IncidentDetailsDrawer } from "./IncidentDetailsDrawer";
-import type { Incident } from "@/lib/types/security";
 
 function getStatusColor(status: string) {
   switch (status.toUpperCase()) {
@@ -37,17 +35,29 @@ function getStatusColor(status: string) {
   }
 }
 
+function getSeverityBadgeClass(severity: string) {
+  switch (severity.toUpperCase()) {
+    case "HIGH":
+      return "bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400";
+    case "MEDIUM":
+      return "bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400";
+    default:
+      return "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300";
+  }
+}
+
 export function IncidentsTab() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [selectedIncidentId, setSelectedIncidentId] = useState<number | null>(null);
 
-  const { data: incidents, isLoading, refetch } = useQuery({
+  const { data: incidents, isLoading, isError, refetch } = useQuery({
     queryKey: ["incidents", statusFilter, severityFilter],
-    queryFn: () => incidentsApi.getIncidents({
-      status: statusFilter !== "all" ? statusFilter : undefined,
-      severity: severityFilter !== "all" ? severityFilter : undefined,
-    }),
+    queryFn: () =>
+      incidentsApi.getIncidents({
+        status: statusFilter !== "all" ? statusFilter : undefined,
+        severity: severityFilter !== "all" ? severityFilter : undefined,
+      }),
   });
 
   return (
@@ -75,7 +85,6 @@ export function IncidentsTab() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Severity</SelectItem>
-              <SelectItem value="CRITICAL">Critical</SelectItem>
               <SelectItem value="HIGH">High</SelectItem>
               <SelectItem value="MEDIUM">Medium</SelectItem>
               <SelectItem value="LOW">Low</SelectItem>
@@ -83,6 +92,12 @@ export function IncidentsTab() {
           </Select>
         </div>
       </div>
+
+      {isError ? (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+          Failed to load security incidents.
+        </div>
+      ) : null}
 
       <div className="rounded-md border shadow-sm bg-card overflow-hidden">
         <Table>
@@ -121,37 +136,54 @@ export function IncidentsTab() {
               </TableRow>
             ) : (
               incidents.map((incident) => (
-                <TableRow key={incident.id} className="cursor-pointer hover:bg-muted/50" onClick={() => setSelectedIncidentId(incident.id)}>
+                <TableRow
+                  key={incident.id}
+                  className="cursor-pointer hover:bg-muted/50"
+                  onClick={() => setSelectedIncidentId(incident.id)}
+                >
                   <TableCell className="font-medium text-muted-foreground">#{incident.id}</TableCell>
                   <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
                     {format(new Date(incident.created_at), "MMM d, HH:mm")}
                   </TableCell>
                   <TableCell>
-                    <span className="text-sm font-medium">{incident.incident_type}</span>
+                    <span className="text-sm font-medium">{incident.type}</span>
                     {incident.is_false_positive && (
-                      <Badge variant="outline" className="ml-2 text-[10px] text-slate-500 bg-slate-100 dark:bg-slate-800">
+                      <Badge
+                        variant="outline"
+                        className="ml-2 text-[10px] text-slate-500 bg-slate-100 dark:bg-slate-800"
+                      >
                         FP
                       </Badge>
                     )}
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline" className={incident.severity === 'CRITICAL' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}>
+                    <Badge variant="outline" className={getSeverityBadgeClass(incident.severity)}>
                       {incident.severity}
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className={`border-transparent ${getStatusColor(incident.status)}`}>
+                    <Badge
+                      variant="secondary"
+                      className={`border-transparent ${getStatusColor(incident.status)}`}
+                    >
                       {incident.status}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-sm">
-                    {incident.actor_username || incident.actor_ip || "Unknown"}
+                    {incident.actor_username ||
+                      (incident.actor_id != null ? `User #${incident.actor_id}` : "System")}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedIncidentId(incident.id);
-                    }}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      aria-label={`Inspect incident #${incident.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedIncidentId(incident.id);
+                      }}
+                    >
                       <Eye className="size-4" />
                     </Button>
                   </TableCell>

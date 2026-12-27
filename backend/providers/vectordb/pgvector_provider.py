@@ -135,6 +135,9 @@ class PGVectorProvider(VectorDBInterface):
         if "project_id" in filter_dict:
             where_clauses.append("c.project_id = :project_id")
             params["project_id"] = filter_dict["project_id"]
+        if "asset_ids" in filter_dict:
+            where_clauses.append("c.asset_id = ANY(CAST(:asset_ids AS INTEGER[]))")
+            params["asset_ids"] = filter_dict["asset_ids"]
         if "asset_id" in filter_dict:
             where_clauses.append("c.asset_id = :asset_id")
             params["asset_id"] = filter_dict["asset_id"]
@@ -371,6 +374,8 @@ class PGVectorProvider(VectorDBInterface):
 
             if "project_id" in filter_dict:
                 query = query.where(Chunk.project_id == filter_dict["project_id"])
+            if "asset_ids" in filter_dict:
+                query = query.where(Chunk.asset_id.in_(filter_dict["asset_ids"]))
             if "asset_id" in filter_dict:
                 query = query.where(Chunk.asset_id == filter_dict["asset_id"])
 

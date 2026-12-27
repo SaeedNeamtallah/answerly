@@ -1,27 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { GoogleLogin } from "@react-oauth/google";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2, LockKeyhole, UserRound } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertCircle, Loader2, LockKeyhole, UserRound } from "lucide-react";
+import { Suspense, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { getHealth } from "@/lib/api/health";
-import { login, googleLogin } from "@/lib/api/auth";
+import { googleLogin, login } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
-import { GoogleLogin } from "@react-oauth/google";
+import { getHealth } from "@/lib/api/health";
+import { queryKeys } from "@/lib/api/queryKeys";
 import { handleAuthenticatedRedirect, refreshCurrentUser } from "@/lib/auth/session";
 import { useAuthStore } from "@/store/auth-store";
 
 import { BackendUnavailableBanner } from "@/components/shared/BackendUnavailableBanner";
+import { StatusBadge } from "@/components/shared/StatusBadge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { StatusBadge } from "@/components/shared/StatusBadge";
 
 const schema = z.object({
   username: z.string().min(1, "Username is required"),
@@ -30,35 +32,73 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
+const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || "";
+
+function SessionExpiredBanner() {
+  const searchParams = useSearchParams();
+  if (searchParams.get("reason") !== "expired") {
+    return null;
+  }
+
+  return (
+    <Alert className="border-amber-200 bg-amber-50 text-amber-900">
+      <AlertCircle className="size-4" />
+      <AlertTitle>Session expired</AlertTitle>
+      <AlertDescription>Please sign in again to continue.</AlertDescription>
+    </Alert>
+  );
+}
+
 export default function LoginPage() {
-  const router = useRouter();
   const isHydrated = useAuthStore((state) => state.isHydrated);
   const accessToken = useAuthStore((state) => state.accessToken);
   const setAccessToken = useAuthStore((state) => state.setAccessToken);
+  const clearSession = useAuthStore((state) => state.clearSession);
+  const isSigningInRef = useRef(false);
+
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { username: "", password: "" },
   });
 
   useEffect(() => {
-    if (isHydrated && accessToken) {
+    if (isHydrated && accessToken && !isSigningInRef.current) {
       handleAuthenticatedRedirect().catch(() => undefined);
     }
-  }, [accessToken, isHydrated, router]);
+  }, [accessToken, isHydrated]);
 
   const healthQuery = useQuery({
-    queryKey: ["health"],
+    queryKey: queryKeys.health,
     queryFn: getHealth,
     retry: 0,
   });
 
+  const completeSignIn = async (accessTokenValue: string | null) => {
+    if (!accessTokenValue) {
+      throw new Error("Authentication response did not include an access token.");
+    }
+
+    isSigningInRef.current = true;
+    try {
+      setAccessToken(accessTokenValue);
+      const user = await refreshCurrentUser();
+      toast.success(`Welcome back, ${user.username}`);
+      await handleAuthenticatedRedirect();
+    } catch (error) {
+      isSigningInRef.current = false;
+      clearSession();
+      throw error;
+    }
+  };
+
   const mutation = useMutation({
     mutationFn: login,
     onSuccess: async (payload) => {
-      setAccessToken(payload.access_token as string);
-      const user = await refreshCurrentUser();
-      toast.success(`Welcome back, ${user.username}`);
-      handleAuthenticatedRedirect();
+      try {
+        await completeSignIn(payload.access_token);
+      } catch (error) {
+        toast.error(error instanceof ApiError ? error.message : "Failed to complete login");
+      }
     },
     onError: (error) => {
       toast.error(error instanceof ApiError ? error.message : "Login failed");
@@ -94,83 +134,86 @@ export default function LoginPage() {
           ) : null}
         </CardHeader>
         <CardContent className="space-y-6 px-8 pb-8 pt-6">
+          <Suspense fallback={null}>
+            <SessionExpiredBanner />
+          </Suspense>
 
-        {healthQuery.isError ? <BackendUnavailableBanner /> : null}
+          {healthQuery.isError ? <BackendUnavailableBanner /> : null}
 
-        <form className="space-y-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium text-slate-700">Username</label>
-            <div className="relative">
-              <UserRound className="absolute left-3 top-3 size-4 text-muted-foreground" />
-              <Input className="pl-9 h-11" placeholder="jane.doe" {...form.register("username")} />
+          <form className="space-y-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-slate-700">Username</label>
+              <div className="relative">
+                <UserRound className="absolute left-3 top-3 size-4 text-muted-foreground" />
+                <Input className="h-11 pl-9" placeholder="jane.doe" {...form.register("username")} />
+              </div>
+              <p className="text-xs text-rose-600">{form.formState.errors.username?.message}</p>
             </div>
-            <p className="text-xs text-rose-600">{form.formState.errors.username?.message}</p>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-slate-700">Password</label>
+                <Link href="/forgot-password" className="text-xs font-medium text-primary hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
+              <div className="relative">
+                <LockKeyhole className="absolute left-3 top-3 size-4 text-muted-foreground" />
+                <Input
+                  type="password"
+                  placeholder="••••••••••••"
+                  className="h-11 pl-9"
+                  {...form.register("password")}
+                />
+              </div>
+              <p className="text-xs text-rose-600">{form.formState.errors.password?.message}</p>
+            </div>
+            <Button
+              type="submit"
+              className="h-11 w-full rounded-lg bg-blue-600 hover:bg-blue-700"
+              disabled={mutation.isPending}
+            >
+              {mutation.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
+              Login
+            </Button>
+
+            {googleClientId ? (
+              <>
+                <div className="relative py-2">
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t" />
+                  </div>
+                  <div className="relative flex justify-center text-xs">
+                    <span className="bg-white px-4 text-muted-foreground">Or log in with</span>
+                  </div>
+                </div>
+
+                <div className="flex justify-center">
+                  <GoogleLogin
+                    onSuccess={async (credentialResponse) => {
+                      if (credentialResponse.credential) {
+                        try {
+                          const payload = await googleLogin(credentialResponse.credential);
+                          await completeSignIn(payload.access_token);
+                        } catch (error) {
+                          toast.error(error instanceof ApiError ? error.message : "Google login failed");
+                        }
+                      }
+                    }}
+                    onError={() => {
+                      toast.error("Google Login Failed");
+                    }}
+                  />
+                </div>
+              </>
+            ) : null}
+          </form>
+
+          <div className="text-center text-sm text-muted-foreground">
+            Don&apos;t have an account?{" "}
+            <Link href="/signup" className="font-medium text-blue-600 hover:underline">
+              Sign Up
+            </Link>
           </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-medium text-slate-700">Password</label>
-              <Link href="/forgot-password" className="text-xs font-medium text-primary hover:underline">
-                Forgot password?
-              </Link>
-            </div>
-            <div className="relative">
-              <LockKeyhole className="absolute left-3 top-3 size-4 text-muted-foreground" />
-              <Input type="password" placeholder="••••••••••••" className="pl-9 h-11" {...form.register("password")} />
-            </div>
-            <p className="text-xs text-rose-600">{form.formState.errors.password?.message}</p>
-          </div>
-          <Button type="submit" className="h-11 w-full rounded-lg bg-blue-600 hover:bg-blue-700" disabled={mutation.isPending}>
-            {mutation.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
-            Login
-          </Button>
-
-          <div className="relative py-2">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-white px-4 text-muted-foreground">Or log in with</span>
-            </div>
-          </div>
-
-          <div className="flex justify-center">
-            {process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ? (
-              <GoogleLogin
-                onSuccess={async (credentialResponse) => {
-                  if (credentialResponse.credential) {
-                    try {
-                      const payload = await googleLogin(credentialResponse.credential);
-                      setAccessToken(payload.access_token as string);
-                      const user = await refreshCurrentUser();
-                      toast.success(`Welcome back, ${user.username}`);
-                      handleAuthenticatedRedirect();
-                    } catch (error) {
-                      toast.error(error instanceof ApiError ? error.message : "Google login failed");
-                    }
-                  }
-                }}
-                onError={() => {
-                  toast.error("Google Login Failed");
-                }}
-              />
-            ) : (
-              <Button type="button" variant="outline" className="w-full h-11" onClick={() => toast.error("Google Login is not configured (missing Client ID).")}>
-                <svg className="mr-2 h-4 w-4" aria-hidden="true" focusable="false" data-prefix="fab" data-icon="google" role="img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 488 512">
-                  <path fill="currentColor" d="M488 261.8C488 403.3 391.1 504 248 504 110.8 504 0 393.2 0 256S110.8 8 248 8c66.8 0 123 24.5 166.3 64.9l-67.5 64.9C258.5 52.6 94.3 116.6 94.3 256c0 86.5 69.1 156.6 153.7 156.6 98.2 0 135-70.4 140.8-106.9H248v-85.3h236.1c2.3 12.7 3.9 24.9 3.9 41.4z"></path>
-                </svg>
-                Sign in with Google
-              </Button>
-            )}
-          </div>
-
-        </form>
-
-        <div className="text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{" "}
-          <Link href="/signup" className="font-medium text-blue-600 hover:underline">
-            Sign Up
-          </Link>
-        </div>
         </CardContent>
       </Card>
     </div>

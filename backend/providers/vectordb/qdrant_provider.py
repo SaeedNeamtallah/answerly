@@ -149,7 +149,8 @@ class QdrantProvider(VectorDBInterface):
                         await asyncio.to_thread(
                             self.client.upsert,
                             collection_name=collection_name,
-                            points=batch
+                            points=batch,
+                            wait=True,
                         )
                         break
                     except Exception as e:
@@ -197,12 +198,13 @@ class QdrantProvider(VectorDBInterface):
             # Build filter if provided
             search_filter = None
             if filter_dict:
-                from qdrant_client.models import Filter, FieldCondition, MatchValue
+                from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
                 conditions = []
                 for key, value in filter_dict.items():
-                    conditions.append(
-                        FieldCondition(key=key, match=MatchValue(value=value))
-                    )
+                    if key == "asset_ids":
+                        conditions.append(FieldCondition(key="asset_id", match=MatchAny(any=value)))
+                    else:
+                        conditions.append(FieldCondition(key=key, match=MatchValue(value=value)))
                 search_filter = Filter(must=conditions)
             
             # Search

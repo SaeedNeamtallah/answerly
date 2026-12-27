@@ -45,3 +45,34 @@ export function canAccessCompanyWorkspace(user: CurrentUser | null) {
   // They will just see their own scoped data.
   return !!user;
 }
+
+export function formatUserRole(user: CurrentUser | null): string {
+  if (!user) {
+    return "Guest";
+  }
+
+  if (isPlatformOwner(user)) {
+    return "Platform Owner";
+  }
+
+  if (isSecurityEngineer(user)) {
+    return "Security Engineer";
+  }
+
+  if (isAdmin(user)) {
+    return "Administrator";
+  }
+
+  if (isCompanyAdmin(user)) {
+    return "Company Admin";
+  }
+
+  const raw = String(user.role || "").trim();
+  if (!raw) {
+    return "Member";
+  }
+
+  return raw
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}

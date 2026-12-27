@@ -19,6 +19,7 @@ from backend.security.event_service import log_event
 from backend.security.sanitization import sanitize_metadata, sanitize_optional_text, sanitize_project_name
 from backend.security.security_event import SecurityEventType, SecuritySeverity
 from backend.utils.task_tracking import record_task_owner
+from backend.services.knowledge_release_service import KnowledgeConflict, activate_release, list_releases, owned_project
 
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,32 @@ class ProjectResponse(BaseModel):
 class PaginatedProjectsResponse(BaseModel):
     items: List[ProjectResponse]
     total_count: int
+
+
+class KnowledgePublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_active_id: int | None = Field(ge=1)
+    asset_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+class KnowledgeActivateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_active_id: int | None = Field(ge=1)
+
+
+class KnowledgeReleaseResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    asset_ids: list[int]
+    created_at: datetime
+
+
+class KnowledgeReleasesResponse(BaseModel):
+    active_id: int | None
+    releases: list[KnowledgeReleaseResponse]
 
 
 class ProjectStatsResponse(BaseModel):
@@ -163,6 +190,45 @@ async def get_project(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+@router.get("/{project_id}/knowledge-releases", response_model=KnowledgeReleasesResponse)
+async def get_knowledge_releases(project_id: int, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_db_user)):
+    project = await owned_project(db, current_user.id, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return KnowledgeReleasesResponse(
+        active_id=project.active_knowledge_release_id,
+        releases=[KnowledgeReleaseResponse.model_validate(item) for item in await list_releases(db, project)],
+    )
+
+
+@router.post("/{project_id}/knowledge-releases", status_code=201, response_model=KnowledgeReleaseResponse)
+async def publish_knowledge_release(
+    project_id: int, payload: KnowledgePublishRequest,
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_db_user),
+):
+    project = await owned_project(db, current_user.id, project_id, lock=True)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return await activate_release(db, project, payload.expected_active_id, asset_ids=payload.asset_ids)
+    except KnowledgeConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.put("/{project_id}/knowledge-releases/{release_id}/active", response_model=KnowledgeReleaseResponse)
+async def set_active_knowledge_release(
+    project_id: int, release_id: int, payload: KnowledgeActivateRequest,
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_db_user),
+):
+    project = await owned_project(db, current_user.id, project_id, lock=True)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return await activate_release(db, project, payload.expected_active_id, release_id=release_id)
+    except KnowledgeConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.post("/{project_id}/index")
 async def index_project(
     project_id: int,
@@ -186,6 +252,12 @@ async def index_project(
                 message="Project indexing denied",
             )
             raise HTTPException(status_code=403, detail="Forbidden")
+
+        if payload.do_reset and getattr(project, "active_knowledge_release_id", None) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Reset indexing is unavailable for a project with a published knowledge release",
+            )
 
         # task = index_project_task.delay(
         #     project_id=project_id,

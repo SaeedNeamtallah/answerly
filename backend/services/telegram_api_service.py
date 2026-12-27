@@ -13,7 +13,13 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class TelegramAPIError(RuntimeError):
-    """Raised for sanitized Telegram API failures."""
+    """Sanitized Telegram API failure with a delivery disposition."""
+
+    def __init__(self, message: str, *, disposition: str = "uncertain", parse_rejected: bool = False, retry_after: int = 0):
+        super().__init__(message)
+        self.disposition = disposition
+        self.parse_rejected = parse_rejected
+        self.retry_after = retry_after
 
 
 class TelegramAPIService:
@@ -27,22 +33,36 @@ class TelegramAPIService:
     async def _post(self, token: str, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         clean_token = str(token or "").strip()
         if not clean_token:
-            raise TelegramAPIError("Telegram bot token is required")
+            raise TelegramAPIError("Telegram bot token is required", disposition="failed")
 
         url = f"{self.base_url}/bot{clean_token}/{method}"
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                 response = await client.post(url, json=payload or {})
-        except httpx.HTTPError as exc:
-            raise TelegramAPIError("Telegram API is unreachable") from exc
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            raise TelegramAPIError("Telegram API is unreachable before sending", disposition="retry") from None
+        except httpx.HTTPError:
+            raise TelegramAPIError("Telegram request has an unknown outcome") from None
 
         try:
             data = response.json()
         except ValueError as exc:
             raise TelegramAPIError("Telegram API returned an invalid response") from exc
 
+        if not isinstance(data, dict):
+            raise TelegramAPIError("Telegram API returned an invalid response")
         if response.status_code >= 400 or not data.get("ok"):
-            raise TelegramAPIError("Telegram API rejected the request")
+            code = data.get("error_code") or response.status_code
+            description = str(data.get("description") or "").lower()
+            disposition = "retry" if code == 429 else "failed" if code in {400, 401, 403, 404} else "uncertain"
+            parameters = data.get("parameters")
+            retry_after = parameters.get("retry_after", 0) if isinstance(parameters, dict) else 0
+            raise TelegramAPIError(
+                "Telegram API rejected the request",
+                disposition=disposition,
+                parse_rejected=code == 400 and "can't parse entities" in description,
+                retry_after=retry_after if isinstance(retry_after, int) else 0,
+            )
 
         return data
 
@@ -123,7 +143,7 @@ class TelegramAPIService:
             data = await self._post(token, "sendMessage", payload)
             return data.get("result") or {}
         except TelegramAPIError as exc:
-            if parse_mode:
+            if parse_mode and exc.parse_rejected:
                 from backend.services.channel_formatter import strip_markdown
                 logger.warning(
                     "Telegram message sending with parse_mode=%s failed, falling back to plain text: %s",

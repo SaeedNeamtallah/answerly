@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 from backend.database.models import Asset, Chunk, Project
+from backend.services.knowledge_release_service import protect_published_asset
 from backend.services.file_service import FileService
 from backend.runtime_config import get_runtime_value
 from backend.config import settings
@@ -413,6 +414,8 @@ class DocumentController:
             if not asset:
                 return False
             
+            await protect_published_asset(db, owner_id, asset.project_id, asset_id)
+
             # Clean up vector database vectors
             try:
                 vector_provider = VectorDBProviderFactory.create_provider()

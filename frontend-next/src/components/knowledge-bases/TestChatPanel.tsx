@@ -5,20 +5,34 @@ import { Loader2, Send, Bot, User, Sparkles } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
 import type { QueryResponse } from "@/lib/types/query";
-import { cn } from "@/lib/utils/cn";
 
 export function TestChatPanel({
   onSubmit,
   isPending,
   result,
+  displayedQuestion,
   activeModelName,
 }: {
   onSubmit: (question: string) => void;
   isPending: boolean;
   result?: QueryResponse | null;
+  displayedQuestion?: string | null;
   activeModelName?: string;
 }) {
   const [question, setQuestion] = useState("");
+  const [lastSubmittedQuestion, setLastSubmittedQuestion] = useState("");
+
+  const submitCurrentQuestion = () => {
+    const trimmed = question.trim();
+    if (!trimmed || isPending) {
+      return;
+    }
+    setLastSubmittedQuestion(trimmed);
+    setQuestion("");
+    onSubmit(trimmed);
+  };
+
+  const bubbleQuestion = displayedQuestion ?? lastSubmittedQuestion;
 
   return (
     <div className="flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden h-[600px]">
@@ -45,14 +59,16 @@ export function TestChatPanel({
       <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-slate-50/30 custom-scrollbar">
         {result ? (
           <>
-            <div className="flex gap-4 max-w-[85%] ml-auto flex-row-reverse">
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-500 shadow-sm">
-                <User className="size-4" />
+            {bubbleQuestion ? (
+              <div className="flex gap-4 max-w-[85%] ml-auto flex-row-reverse">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-500 shadow-sm">
+                  <User className="size-4" />
+                </div>
+                <div className="rounded-2xl rounded-tr-none bg-slate-200 px-5 py-3.5 text-sm text-slate-800 shadow-sm">
+                  <p className="whitespace-pre-wrap" dir="auto">{bubbleQuestion}</p>
+                </div>
               </div>
-              <div className="rounded-2xl rounded-tr-none bg-slate-200 px-5 py-3.5 text-sm text-slate-800 shadow-sm">
-                <p className="whitespace-pre-wrap" dir="auto">{question || "Previous question"}</p>
-              </div>
-            </div>
+            ) : null}
 
             <div className="flex gap-4 max-w-[85%]">
               <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white shadow-sm">
@@ -64,14 +80,17 @@ export function TestChatPanel({
                     <ReactMarkdown>{result.answer}</ReactMarkdown>
                   </div>
                 </div>
-                
+
                 {result.sources && result.sources.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     <span className="flex items-center gap-1 text-xs font-medium text-slate-500 mr-1">
                       <Sparkles className="size-3" /> Sources:
                     </span>
                     {result.sources.map((source, index) => (
-                      <span key={`${source.document_name}-${index}`} className="inline-flex items-center px-2 py-1 rounded-md text-[10px] font-medium bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/50 max-w-[200px] truncate">
+                      <span
+                        key={`${source.document_name}-${index}`}
+                        className="inline-flex items-center px-2 py-1 rounded-md text-[10px] font-medium bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/50 max-w-[200px] truncate"
+                      >
                         {source.document_name}
                       </span>
                     ))}
@@ -95,7 +114,9 @@ export function TestChatPanel({
             </div>
             <div>
               <p className="font-medium text-slate-900">Start testing your knowledge base</p>
-              <p className="text-sm text-slate-500 mt-1 max-w-xs mx-auto">Ask a question to see how the bot responds using your documents.</p>
+              <p className="text-sm text-slate-500 mt-1 max-w-xs mx-auto">
+                Ask a question in English or Arabic to inspect grounded answers and sources.
+              </p>
             </div>
           </div>
         )}
@@ -106,10 +127,7 @@ export function TestChatPanel({
           className="relative"
           onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault();
-            if (!question.trim() || isPending) {
-              return;
-            }
-            onSubmit(question);
+            submitCurrentQuestion();
           }}
         >
           <textarea
@@ -117,13 +135,12 @@ export function TestChatPanel({
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             placeholder="Ask a question..."
+            dir="auto"
             className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all custom-scrollbar pr-28"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                if (question.trim() && !isPending) {
-                  onSubmit(question);
-                }
+                submitCurrentQuestion();
               }
             }}
           />

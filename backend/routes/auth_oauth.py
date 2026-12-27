@@ -86,6 +86,7 @@ async def google_login(request: GoogleLoginRequest, db: AsyncSession = Depends(g
     access_token = create_jwt_access_token(
         subject=user.username,
         roles=resolved_roles,
+        extra_claims={"sv": int(user.session_version or 0)},
         expires_minutes=settings.auth_access_token_expire_minutes,
     )
 
@@ -112,13 +113,14 @@ async def reset_password(request: ResetPasswordRequest, db: AsyncSession = Depen
     if len(request.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
 
-    result = await db.execute(select(User).where(User.email == email))
+    result = await db.execute(select(User).where(User.email == email).with_for_update())
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
     user.hashed_password = AuthService._hash_password(request.new_password)
-    user.auth_provider = "local" # Once they reset password, they can login locally
+    user.session_version = User.session_version + 1
+    user.auth_provider = "local"
     await db.commit()
 
     return {"message": "Password reset successfully"}

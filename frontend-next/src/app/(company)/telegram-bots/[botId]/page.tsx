@@ -1,19 +1,35 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bot, MessageSquareText, ShieldCheck, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  Bot,
+  Loader2,
+  MessageSquareText,
+  Power,
+  PowerOff,
+  RefreshCw,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 
 import {
   deleteBotIntegration,
+  disableBotIntegration,
+  enableBotIntegration,
   getBotIntegration,
   getBotReadiness,
   rotateBotToken,
+  testBotIntegration,
   updateBotIntegration,
 } from "@/lib/api/botIntegrations";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { listConversations } from "@/lib/api/conversations";
 import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
+import { queryKeys } from "@/lib/api/queryKeys";
 
 import { BotFormDrawer, type BotFormValues } from "@/components/bots/BotFormDrawer";
 import { BotReadinessChecklist } from "@/components/bots/BotReadinessChecklist";
@@ -30,23 +46,24 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 
 export default function TelegramBotDetailPage() {
   const { botId } = useParams<{ botId: string }>();
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const botQuery = useQuery({
-    queryKey: ["botIntegration", botId],
+    queryKey: queryKeys.bots.detail(botId),
     queryFn: () => getBotIntegration(botId),
   });
   const readinessQuery = useQuery({
-    queryKey: ["botReadiness", botId],
+    queryKey: queryKeys.bots.readiness(botId),
     queryFn: () => getBotReadiness(botId),
   });
   const projectsQuery = useQuery({
-    queryKey: ["projects"],
+    queryKey: queryKeys.projects.all,
     queryFn: listProjects,
     select: normalizeProjectListResponse,
   });
   const conversationsQuery = useQuery({
-    queryKey: ["conversations", "bot", botId],
+    queryKey: queryKeys.conversations.byBot(botId),
     queryFn: () => listConversations(),
     select: (items) => items.filter((conversation) => String(conversation.bot_integration_id) === botId),
   });
@@ -62,9 +79,13 @@ export default function TelegramBotDetailPage() {
         human_handoff_enabled: values.human_handoff_enabled,
       }),
     onSuccess: () => {
-      toast.success("Bot updated");
-      queryClient.invalidateQueries({ queryKey: ["botIntegration", botId] });
-      queryClient.invalidateQueries({ queryKey: ["botIntegrations"] });
+      toast.success("Telegram bot updated");
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.detail(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.readiness(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to update bot"));
     },
   });
 
@@ -72,17 +93,53 @@ export default function TelegramBotDetailPage() {
     mutationFn: (token: string) => rotateBotToken(botId, { bot_token: token }),
     onSuccess: () => {
       toast.success("Bot token rotated");
-      queryClient.invalidateQueries({ queryKey: ["botIntegration", botId] });
-      queryClient.invalidateQueries({ queryKey: ["botReadiness", botId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.detail(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.readiness(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to rotate bot token"));
+    },
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: (nextActive: boolean) =>
+      nextActive ? enableBotIntegration(botId) : disableBotIntegration(botId),
+    onSuccess: (_, nextActive) => {
+      toast.success(nextActive ? "Telegram bot enabled" : "Telegram bot disabled");
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.detail(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.readiness(botId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to change bot status"));
+    },
+  });
+
+  const testMutation = useMutation({
+    mutationFn: () => testBotIntegration(botId),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.bots.readiness(botId), data);
+      if (data?.ready) {
+        toast.success("Readiness test passed — bot is ready");
+      } else {
+        toast.warning("Readiness test completed with items needing attention");
+      }
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Readiness test failed"));
     },
   });
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteBotIntegration(botId),
     onSuccess: () => {
-      toast.success("Bot deleted");
-      queryClient.invalidateQueries({ queryKey: ["botIntegrations"] });
-      window.location.replace("/telegram-bots");
+      toast.success("Telegram bot deleted");
+      queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+      router.push("/bots?channel=telegram");
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Failed to delete bot"));
     },
   });
 
@@ -97,41 +154,113 @@ export default function TelegramBotDetailPage() {
   const bot = botQuery.data!;
   const conversations = conversationsQuery.data || [];
   const escalated = conversations.filter((conversation) => conversation.needs_human || conversation.status === "escalated").length;
+  const isActive = bot.status.toLowerCase() === "active";
+  const cleanHandle = bot.telegram_username ? bot.telegram_username.replace(/^@/, "") : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-10">
+      <div>
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/bots?channel=telegram">
+            <ArrowLeft className="size-4 mr-1.5" />
+            Back to Bots &amp; Channels
+          </Link>
+        </Button>
+      </div>
+
       <PageHeader
         eyebrow="Telegram bot"
         title={bot.name}
-        description={bot.telegram_username ? (
-          <a href={`https://t.me/${bot.telegram_username}`} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline inline-flex items-center gap-1">
-            @{bot.telegram_username}
-          </a>
-        ) : "Telegram username pending"}
-        actions={<RotateTokenDialog onSubmit={(token) => rotateMutation.mutate(token)} isPending={rotateMutation.isPending} />}
+        description={
+          cleanHandle ? (
+            <a
+              href={`https://t.me/${cleanHandle}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-indigo-600 hover:underline inline-flex items-center gap-1"
+            >
+              @{cleanHandle}
+            </a>
+          ) : (
+            "Telegram username pending"
+          )
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={testMutation.isPending}
+              onClick={() => testMutation.mutate()}
+            >
+              {testMutation.isPending ? (
+                <Loader2 className="size-4 mr-2 animate-spin" />
+              ) : (
+                <RefreshCw className="size-4 mr-2" />
+              )}
+              Run Readiness Test
+            </Button>
+            <Button
+              variant={isActive ? "outline" : "default"}
+              disabled={toggleStatusMutation.isPending}
+              onClick={() => toggleStatusMutation.mutate(!isActive)}
+            >
+              {toggleStatusMutation.isPending ? (
+                <Loader2 className="size-4 mr-2 animate-spin" />
+              ) : isActive ? (
+                <PowerOff className="size-4 mr-2" />
+              ) : (
+                <Power className="size-4 mr-2" />
+              )}
+              {isActive ? "Disable Bot" : "Enable Bot"}
+            </Button>
+            <RotateTokenDialog
+              onSubmit={(token) => rotateMutation.mutateAsync(token)}
+              isPending={rotateMutation.isPending}
+            />
+          </div>
+        }
       />
+
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard title="Status" value={<StatusBadge status={bot.status} />} icon={<Bot className="size-4" />} tone="info" />
-        <MetricCard title="Readiness" value={readinessQuery.data?.ready ? "Ready" : "Review"} icon={<ShieldCheck className="size-4" />} tone={readinessQuery.data?.ready ? "success" : "warning"} />
+        <MetricCard
+          title="Readiness"
+          value={readinessQuery.data?.ready ? "Ready" : "Needs Review"}
+          icon={<ShieldCheck className="size-4" />}
+          tone={readinessQuery.data?.ready ? "success" : "warning"}
+        />
         <MetricCard title="Conversations" value={conversations.length} icon={<MessageSquareText className="size-4" />} tone="default" />
-        <MetricCard title="Needs Human" value={escalated} icon={<TriangleAlert className="size-4" />} tone={escalated > 0 ? "warning" : "success"} />
+        <MetricCard
+          title="Needs Human"
+          value={escalated}
+          icon={<TriangleAlert className="size-4" />}
+          tone={escalated > 0 ? "warning" : "success"}
+        />
       </div>
+
       <BotReadinessChecklist readiness={readinessQuery.data} />
+
       <div>
         <BotFormDrawer
           projects={projectsQuery.data || []}
           initialValues={bot}
           isPending={updateMutation.isPending}
           triggerLabel="Edit bot"
-          onSubmit={(values) => updateMutation.mutate(values)}
+          onSubmit={(values) => updateMutation.mutateAsync(values)}
         />
       </div>
-      <ConversationList conversations={conversationsQuery.data || []} />
-      <DangerZone title="Danger zone" description="Deleting this integration also removes it from the dashboard.">
+
+      <ConversationList conversations={conversations} />
+
+      <DangerZone title="Danger zone" description="Deleting this integration removes it and disconnects its webhook.">
         <ConfirmDialog
-          trigger={<Button variant="destructive">Delete bot</Button>}
+          trigger={
+            <Button variant="destructive" disabled={deleteMutation.isPending}>
+              Delete bot
+            </Button>
+          }
           title="Delete bot"
-          description="This permanently removes the integration. Saved token values are never shown."
+          description="This permanently removes the Telegram bot integration. Saved token values are never shown."
           variant="destructive"
           onConfirm={() => deleteMutation.mutate()}
         />

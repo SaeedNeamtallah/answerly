@@ -8,6 +8,7 @@ import { ApiError } from "@/lib/api/client";
 import { listConversations } from "@/lib/api/conversations";
 import { listProjects, normalizeProjectListResponse } from "@/lib/api/projects";
 import { queryKeys } from "@/lib/api/queryKeys";
+import { listWhatsAppIntegrations } from "@/lib/api/whatsappIntegrations";
 import { formatNumber } from "@/lib/utils/formatters";
 
 import { BotHealthPanel } from "@/components/dashboard/BotHealthPanel";
@@ -19,6 +20,15 @@ import { ErrorState } from "@/components/shared/ErrorState";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { MetricCard } from "@/components/shared/MetricCard";
 
+function isBotOnline(status?: string | null) {
+  return ["active", "online", "ready", "connected"].includes(String(status || "").toLowerCase());
+}
+
+function hasBotIssue(bot: { status?: string | null; last_error?: string | null }) {
+  const status = String(bot.status || "").toLowerCase();
+  return Boolean(bot.last_error) || status === "error" || status === "degraded" || status === "expired";
+}
+
 export default function DashboardPage() {
   const projectsQuery = useQuery({
     queryKey: queryKeys.projects.all,
@@ -28,6 +38,16 @@ export default function DashboardPage() {
   const botsQuery = useQuery({
     queryKey: queryKeys.bots.all,
     queryFn: listBotIntegrations,
+  });
+  const whatsappBotsQuery = useQuery({
+    queryKey: queryKeys.whatsappBots.all,
+    queryFn: async () => {
+      try {
+        return await listWhatsAppIntegrations();
+      } catch {
+        return [];
+      }
+    },
   });
   const conversationsQuery = useQuery({
     queryKey: queryKeys.conversations.filtered("recent"),
@@ -49,11 +69,14 @@ export default function DashboardPage() {
 
   const projects = projectsQuery.data || [];
   const bots = botsQuery.data || [];
+  const whatsappBots = whatsappBotsQuery.data || [];
   const conversations = conversationsQuery.data || [];
+
+  const allBots = [...bots, ...whatsappBots];
   const openConversations = conversations.filter((conversation) => conversation.status === "open").length;
   const needsHuman = conversations.filter((conversation) => conversation.needs_human).length;
-  const activeBots = bots.filter((bot) => ["active", "online", "ready"].includes(String(bot.status).toLowerCase())).length;
-  const botIssues = bots.filter((bot) => bot.last_error).length;
+  const botIssues = allBots.filter((bot) => hasBotIssue(bot)).length;
+  const activeBots = allBots.filter((bot) => !hasBotIssue(bot) && isBotOnline(bot.status)).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -102,13 +125,18 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.2fr_1fr]">
-        <SetupChecklist projects={projects} bots={bots} conversations={conversations} />
-        <BotHealthPanel bots={bots} />
+        <SetupChecklist
+          projects={projects}
+          bots={bots}
+          whatsappBots={whatsappBots}
+          conversations={conversations}
+        />
+        <BotHealthPanel bots={bots} whatsappBots={whatsappBots} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1fr_1fr]">
         <RecentConversations conversations={conversations} />
-        <KnowledgeBaseReadiness projects={projects} bots={bots} />
+        <KnowledgeBaseReadiness projects={projects} bots={bots} whatsappBots={whatsappBots} />
       </div>
     </div>
   );

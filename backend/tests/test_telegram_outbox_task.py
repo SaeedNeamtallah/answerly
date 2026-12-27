@@ -34,6 +34,9 @@ class FakeResult:
     def all(self):
         return list(self._messages)
 
+    def scalar_one_or_none(self):
+        return self._messages[0] if self._messages else None
+
 
 class FakeDB:
     def __init__(self, messages, integration, customer):
@@ -42,8 +45,9 @@ class FakeDB:
         self._customer = customer
         self.commits = 0
 
-    async def execute(self, _stmt):
-        return FakeResult(self._messages)
+    async def execute(self, stmt):
+        message_id = stmt.compile().params.get("id_1")
+        return FakeResult([message for message in self._messages if message_id is None or message.id == message_id])
 
     async def get(self, model, _id):
         if model.__name__ == "BotIntegration":
@@ -96,7 +100,7 @@ class TelegramOutboxTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.telegram_message_id, "42")
         self.assertGreaterEqual(fake_db.commits, 2)
 
-    async def test_outbox_worker_recovers_stale_sending_message(self):
+    async def test_outbox_worker_holds_stale_send_without_repeating_it(self):
         message = FakeMessage(
             id=2,
             text="retry me",
@@ -118,10 +122,10 @@ class TelegramOutboxTaskTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = await telegram_outbox._deliver_pending_messages()
 
-        self.assertEqual(result["recovered"], 1)
-        self.assertEqual(result["sent"], 1)
-        self.assertEqual(message.delivery_status, "sent")
-        self.assertEqual(message.delivery_attempts, 2)
+        self.assertEqual(result["uncertain"], 1)
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(message.delivery_status, "uncertain")
+        self.assertEqual(message.delivery_attempts, 1)
 
     async def test_outbox_worker_schedules_backoff_after_transient_failure(self):
         message = FakeMessage(id=3, text="retry later", bot_integration_id=10, telegram_customer_id=20)
@@ -136,7 +140,7 @@ class TelegramOutboxTaskTests(unittest.IsolatedAsyncioTestCase):
             patch("backend.tasks.telegram_outbox.TokenCryptoService.decrypt_token", return_value="token"),
             patch(
                 "backend.tasks.telegram_outbox.TelegramAPIService.send_message",
-                new=AsyncMock(side_effect=TelegramAPIError("temporary")),
+                new=AsyncMock(side_effect=TelegramAPIError("temporary", disposition="retry")),
             ),
         ):
             before = datetime.now(timezone.utc)
@@ -155,9 +159,10 @@ class TelegramOutboxTaskTests(unittest.IsolatedAsyncioTestCase):
         fake_db = FakeDB([msg1, msg2], integration, customer)
         session_maker = FakeSessionMaker(fake_db)
 
-        # When send_message is called for msg1, assert msg2 is already leased as 'sending'
-        async def verify_batch_lease(*args, **kwargs):
-            self.assertEqual(msg2.delivery_status, "sending")
+        async def verify_batch_lease(token, chat_id, text, **kwargs):
+            if "first" in text:
+                self.assertEqual(msg2.delivery_status, "leased")
+                self.assertEqual(msg2.delivery_attempts, 0)
             return {"message_id": 99}
 
         with (

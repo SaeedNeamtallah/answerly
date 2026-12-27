@@ -106,7 +106,12 @@ export async function apiRequest<T>(
     }
 
     if (response.status === 403) {
-      throw new ApiError(403, "Forbidden", payload);
+      const detail =
+        typeof payload === "object" && payload && "detail" in payload
+          ? (payload as { detail?: string }).detail
+          : undefined;
+      const message = typeof detail === "string" && detail.trim() ? detail : "Forbidden";
+      throw new ApiError(403, message, payload);
     }
 
     if (!response.ok) {

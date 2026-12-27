@@ -47,6 +47,7 @@ _ENGINEER_USERNAMES_CACHE_TTL_SECONDS = 2.0
 class AuthUser(BaseModel):
     username: str
     roles: List[str]
+    session_version: int = 0
 
 
 @dataclass(frozen=True)
@@ -397,7 +398,12 @@ def _decode_access_token(token: str) -> AuthUser:
         if ROLE_USER not in resolved_roles:
             resolved_roles.append(ROLE_USER)
 
+    session_version = payload.get("sv", 0)
+    if type(session_version) is not int or session_version < 0:
+        raise HTTPException(status_code=401, detail="Invalid authentication token")
+
     return AuthUser(
+        session_version=session_version,
         username=username,
         roles=resolved_roles,
     )
@@ -436,6 +442,11 @@ async def _get_user_for_token_subject(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if token_user.session_version != int(getattr(user, "session_version", 0) or 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication session revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return await _sync_bootstrap_platform_owner_role(db, user)
 
 

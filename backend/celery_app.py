@@ -91,6 +91,7 @@ celery_app = Celery(
         "backend.tasks.whatsapp_outbox",
         "backend.tasks.whatsapp_query",
         "backend.tasks.security",
+        "backend.tasks.reply_recovery",
     ],
 )
 
@@ -117,6 +118,7 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     broker_connection_retry=True,
     broker_connection_max_retries=10,
+    broker_transport_options={"connect_timeout": 2, "socket_connect_timeout": 2, "socket_timeout": 5},
     worker_cancel_long_running_tasks_on_connection_loss=True,
 
 # Task routing
@@ -156,6 +158,14 @@ task_routes = {
 
 
     beat_schedule={
+        "recover-uploaded-documents": {
+            "task": "backend.tasks.maintenance.recover_uploaded_documents",
+            "schedule": 30,
+        },
+        "recover-pending-replies": {
+            "task": "backend.tasks.reply_recovery.recover",
+            "schedule": 15,
+        },
         "cleanup-old-task-records": {
             "task": "backend.tasks.maintenance.clean_celery_executions_table",
             "schedule": 24*3600,  # every 24 hours

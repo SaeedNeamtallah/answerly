@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database import get_db
 from backend.database.models import BotIntegration, User
 from backend.security.auth import require_company_dashboard_access
+from backend.services.integration_policy_service import IntegrationPolicy, set_integration_policy
 from backend.services.bot_integration_service import BotIntegrationError, BotIntegrationService
 from backend.services.telegram_api_service import TelegramAPIError
 from backend.services.token_crypto_service import SecretConfigurationError
@@ -55,6 +56,8 @@ class BotTokenRotateRequest(BaseModel):
 
 
 class BotIntegrationResponse(BaseModel):
+    security_paused: bool = False
+    review_required: bool = False
     id: int
     owner_id: int
     project_id: int
@@ -74,6 +77,8 @@ class BotIntegrationResponse(BaseModel):
 
 def _serialize_integration(integration: BotIntegration) -> BotIntegrationResponse:
     return BotIntegrationResponse(
+        security_paused=bool(getattr(integration, "security_paused", False)),
+        review_required=bool(getattr(integration, "review_required", False)),
         id=int(integration.id),
         owner_id=int(integration.owner_id),
         project_id=int(integration.project_id),
@@ -263,3 +268,12 @@ async def delete_bot_integration(
         return None
     except Exception as exc:
         raise _map_service_error(exc) from exc
+
+
+@router.put("/{integration_id}/policy", response_model=BotIntegrationResponse)
+async def update_policy(
+    integration_id: int, payload: IntegrationPolicy,
+    current_user: User = Depends(require_company_dashboard_access), db: AsyncSession = Depends(get_db),
+):
+    integration = await set_integration_policy(db, BotIntegration, current_user, integration_id, payload)
+    return _serialize_integration(integration)

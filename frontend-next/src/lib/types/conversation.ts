@@ -1,9 +1,9 @@
 export interface Conversation {
   id: number;
   owner_id: number;
-  bot_integration_id: number;
+  bot_integration_id?: number | null;
   bot_name?: string | null;
-  telegram_customer_id: number;
+  telegram_customer_id?: number | null;
   customer_label: string;
   project_id: number;
   status: string;
@@ -22,6 +22,7 @@ export interface ConversationMessage {
   id: number;
   conversation_id: number;
   sender_type: string;
+  delivery_status?: string;
   text: string;
   agent_user_id?: number | null;
   telegram_message_id?: string | null;
@@ -29,6 +30,8 @@ export interface ConversationMessage {
   retrieval_metadata_json?: Record<string, unknown> | null;
   created_at?: string;
 }
+
+export type MessageResolution = "approve" | "reject" | "confirm_sent" | "dismiss";
 
 export interface ManualReplyPayload {
   text: string;

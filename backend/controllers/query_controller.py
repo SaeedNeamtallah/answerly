@@ -94,7 +94,6 @@ class QueryController:
         """
         try:
             # Search for relevant chunks
-            logger.info(f"Processing query for project {project_id}: {query[:50]}...")
             
             similar_chunks = await self.query_service.search_similar_chunks(
                 query=query,
@@ -162,6 +161,8 @@ class QueryController:
                 context_chunks=similar_chunks,
                 language=language,
                 include_sources=True,
+                owner_id=owner_id,
+                project_id=project_id,
                 custom_system_prompt=custom_system_prompt,
                 llm_provider=llm_provider,
             )

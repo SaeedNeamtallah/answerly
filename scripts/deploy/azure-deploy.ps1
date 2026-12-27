@@ -9,6 +9,9 @@ param(
   [string]$NamePrefix = "ragmind",
   [string]$ImageTag = (Get-Date -Format "yyyyMMddHHmmss"),
   [string]$PlatformOwnerUsername = $env:PLATFORM_OWNER_USERNAME,
+  [ValidateSet("Disabled", "SameZone", "ZoneRedundant")]
+  [string]$PostgresHighAvailability = "Disabled",
+  [string]$PostgresHaSku = "Standard_D2s_v3",
   [switch]$BindCustomDomains,
   [switch]$SkipBuild
 )
@@ -77,6 +80,8 @@ function New-ParameterFile {
       apiImage = @{ value = $ApiImage }
       webImage = @{ value = $WebImage }
       postgresAdminLogin = @{ value = "ragmindadmin" }
+      postgresHighAvailability = @{ value = $PostgresHighAvailability }
+      postgresHaSku = @{ value = $PostgresHaSku }
       postgresAdminPassword = @{ value = (Require-Env "AZURE_POSTGRES_ADMIN_PASSWORD") }
       authJwtSecretKey = @{ value = (Require-Env "AUTH_JWT_SECRET_KEY") }
       authAdminPassword = @{ value = (Require-Env "AUTH_ADMIN_PASSWORD") }
@@ -85,6 +90,10 @@ function New-ParameterFile {
       cohereApiKey = @{ value = $(if ([Environment]::GetEnvironmentVariable("COHERE_API_KEY")) { [Environment]::GetEnvironmentVariable("COHERE_API_KEY") } else { "none" }) }
       platformOwnerUsername = @{ value = $platformOwnerValue }
       llmProvider = @{ value = "gemini" }
+      llmFallbackProvider = @{ value = [string]$env:LLM_FALLBACK_PROVIDER }
+      llmEconomyProvider = @{ value = [string]$env:LLM_ECONOMY_PROVIDER }
+      whatsappWebhookSecret = @{ value = [string]$env:WHATSAPP_WEBHOOK_SECRET }
+      whatsappBridgeUrl = @{ value = [string]$env:WHATSAPP_BRIDGE_URL }
       embeddingProvider = @{ value = "cohere" }
       googleClientId = @{ value = $(if ([Environment]::GetEnvironmentVariable("GOOGLE_CLIENT_ID")) { [Environment]::GetEnvironmentVariable("GOOGLE_CLIENT_ID") } else { "none" }) }
       brevoApiKey = @{ value = $(if ([Environment]::GetEnvironmentVariable("BREVO_API_KEY")) { [Environment]::GetEnvironmentVariable("BREVO_API_KEY") } else { "none" }) }

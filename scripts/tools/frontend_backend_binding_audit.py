@@ -22,7 +22,6 @@ API_IMPORT_PATTERN = re.compile(r"@/lib/api/")
 ROUTE_PAGE_PATTERN = re.compile(r"page\.tsx$")
 
 STATIC_ALLOWED = {
-    "frontend-next/src/app/(company)/onboarding/page.tsx",
     "frontend-next/src/app/forbidden/page.tsx",
     "frontend-next/src/app/not-found.tsx",
     "frontend-next/src/app/error.tsx",

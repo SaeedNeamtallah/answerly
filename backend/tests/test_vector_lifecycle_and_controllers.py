@@ -23,6 +23,8 @@ class VectorLifecycleAndControllerTests(unittest.IsolatedAsyncioTestCase):
         controller.get_document = AsyncMock(return_value=fake_asset)
 
         fake_db = MagicMock()
+        fake_db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: object()))
+        fake_db.scalar = AsyncMock(return_value=None)
         fake_db.delete = AsyncMock()
         fake_db.commit = AsyncMock()
 
@@ -56,6 +58,8 @@ class VectorLifecycleAndControllerTests(unittest.IsolatedAsyncioTestCase):
         controller.get_document = AsyncMock(return_value=fake_asset)
 
         fake_db = MagicMock()
+        fake_db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: object()))
+        fake_db.scalar = AsyncMock(return_value=None)
         fake_db.delete = AsyncMock()
         fake_db.commit = AsyncMock()
 
